@@ -43,8 +43,8 @@ test("a failed release promotion restores both previously published packages", (
   fs.renameSync = (from, to) => {
     if (
       !failed &&
-      from === path.join(stage, "release") &&
-      to === path.join(dist, "release")
+      from === path.join(stage, "release", "marker") &&
+      to === path.join(dist, "release", "marker")
     ) {
       failed = true;
       throw Object.assign(new Error("promotion failure"), { code: "EIO" });
@@ -103,12 +103,14 @@ test(
     }
     const original = fs.renameSync;
     fs.renameSync = (from, to) => {
-      if (from === path.join(stage, "release"))
+      if (from === path.join(stage, "release", "marker"))
         throw Object.assign(new Error("Windows rename refusal"), {
           code: "EPERM",
         });
       return original(from, to);
     };
+    const previousRetries = process.env.MARKFOLIO_PACKAGE_RENAME_RETRIES;
+    process.env.MARKFOLIO_PACKAGE_RENAME_RETRIES = "0";
     try {
       publishPackageSet(root, stage, dist);
       for (const name of ["dev", "release"])
@@ -118,6 +120,8 @@ test(
         );
     } finally {
       fs.renameSync = original;
+      if (previousRetries === undefined) delete process.env.MARKFOLIO_PACKAGE_RENAME_RETRIES;
+      else process.env.MARKFOLIO_PACKAGE_RENAME_RETRIES = previousRetries;
       fs.rmSync(root, { recursive: true, force: true });
     }
   },

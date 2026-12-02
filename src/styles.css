@@ -14,11 +14,21 @@
   --border: #e8ecf2;
   --hover: #f0f3f8;
   --selection: #d8e7fa;
-  --active-line: #f7f9fc;
+  --active-line: #eef3fa;
   --accent: #3f73b3;
   --sidebar: #17283e;
   --sidebar-muted: #92a2b9;
   --amber: #e8b868;
+  --marker: #5c687b;
+  --syntax-keyword: #7a3e9d;
+  --syntax-number: #a85500;
+  --syntax-string: #1a7f4b;
+  --syntax-comment: #6b7482;
+  --syntax-function: #2f5fa8;
+  --syntax-type: #0b6b60;
+  --syntax-variable: #3b4a60;
+  --syntax-url: var(--accent);
+  --syntax-invalid: #c62828;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -30,9 +40,19 @@
   --border: #303a4b;
   --hover: #2a3547;
   --selection: #354c6a;
-  --active-line: #252e3e;
+  --active-line: #283244;
   --accent: #89b1e7;
   --sidebar: #111e30;
+  --marker: #a7b6cc;
+  --syntax-keyword: #c792ea;
+  --syntax-number: #f6bd60;
+  --syntax-string: #9ece6a;
+  --syntax-comment: #7f8ea6;
+  --syntax-function: #82aaff;
+  --syntax-type: #7fd1c1;
+  --syntax-variable: #c6d2e4;
+  --syntax-url: var(--accent);
+  --syntax-invalid: #ff7b72;
 }
 * {
   box-sizing: border-box;
@@ -2223,15 +2243,32 @@ kbd {
 .cm-live-em { font-style: italic; }
 .cm-live-strike { text-decoration: line-through; }
 .cm-live-code { background: var(--hover); border-radius: 3px; padding: 1px 4px; font-family: Consolas, "Microsoft YaHei", monospace; font-size: .92em; }
-.cm-live-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.cm-live-marker { color: var(--muted); opacity: .55; font-size: .82em; }
+.cm-live-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* 语法高亮会给 URL 内部的 span 单独着色，必须提高优先级才能让整段链接显示强调色。 */
+.cm-editor .cm-live-link,
+.cm-editor .cm-live-link * { color: var(--accent); }
+.cm-editor .cm-live-link:hover { text-decoration-thickness: 2px; }
+.cm-live-marker { color: var(--marker); opacity: 1; font-size: .9em; font-weight: 500; letter-spacing: .01em; }
 .cm-live-image { display: inline-block; max-width: 100%; vertical-align: bottom; }
 .cm-live-image img { display: block; max-width: 100%; max-height: 420px; border-radius: 4px; }
 .cm-live-math { padding: 4px 0; overflow-x: auto; }
 .cm-live-list-marker { color: var(--muted); padding-right: 4px; user-select: none; }
 .cm-live-task { display: inline-flex; align-items: center; margin-right: 6px; vertical-align: middle; }
 .cm-live-task input { margin: 0; }
-.cm-live-quote { border-left: 3px solid var(--border); padding-left: 12px; color: var(--muted); }
+.cm-live-quote {
+  border-left: 0;
+  padding-left: 0;
+  color: var(--muted);
+  /* 引用竖线用背景绘制：给行加 padding/border 会让选区从行首而不是正文列开始。 */
+  background-image: linear-gradient(var(--border), var(--border));
+  background-size: 3px 100%;
+  background-position: 20px 0;
+  background-repeat: no-repeat;
+}
+/* 选区优先：引用竖线位于正文列左侧，框选时应隐藏，避免出现在选区外。 */
+.cm-live-quote.cm-live-selected { background-image: none; }
+/* 活动行改用整行色块；有实际选区时让位给选区色，避免盖住多行框选。 */
+.cm-editor .cm-line.cm-activeLine.cm-live-selected { background: transparent; }
 .cm-live-codeblock { margin: 0; padding: 12px 14px; background: var(--background); border: 1px solid var(--border); border-radius: 5px; overflow-x: auto; }
 .cm-live-codeblock code { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 13px; }
 .cm-live-table { padding: 4px 0; overflow-x: auto; }
@@ -2247,8 +2284,20 @@ kbd {
 .cm-live-codeblock-source,
 .cm-live-table-source,
 .cm-live-math-source,
-.cm-live-frontmatter-source { background: var(--hover); font-family: Consolas, "Microsoft YaHei", monospace; }
+.cm-live-frontmatter-source {
+  background: var(--hover);
+  /* 只给正文内容上底色，避免行内边距看起来像一段比选区更靠左的色块。 */
+  background-clip: content-box;
+  font-family: Consolas, "Microsoft YaHei", monospace;
+}
 .cm-live-image-source { background: var(--hover); border-radius: 3px; }
+/* 行内边距承担正文左右留白；块级 widget 不在 .cm-line 内，需要自己对齐正文列。 */
+.cm-live-codeblock,
+.cm-live-table,
+.cm-live-frontmatter,
+.cm-live-html,
+.cm-live-math,
+.cm-live-rule { margin-left: 24px; margin-right: 20px; }
 .tools-modal {width:min(1120px,94vw);max-width:none;max-height:90vh;overflow:auto;}
 .attachment-layout {display:flex;gap:16px;height:64vh;}
 .attachment-list {width:260px;overflow:auto;flex-shrink:0;}
@@ -2260,3 +2309,91 @@ kbd {
 .image-reader {overflow:auto;max-height:62vh;}
 .pdf-reader {height:65vh;display:flex;flex-direction:column;}
 .pdf-pages {flex:1;overflow:auto;background:var(--background);padding:12px;}
+
+/* 启动欢迎层：主界面就绪前独立显示，避免白屏；主界面就绪后淡出。 */
+.startup-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: radial-gradient(1200px 700px at 50% 28%, #1e3556 0%, #111c2e 46%, #0b1220 100%);
+  color: #e8eef8;
+  transition: opacity .32s ease, visibility .32s ease;
+}
+.startup-splash.leaving { opacity: 0; visibility: hidden; pointer-events: none; }
+.startup-glow {
+  position: absolute;
+  width: 540px;
+  height: 540px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(96, 154, 255, .2), rgba(96, 154, 255, 0) 68%);
+  filter: blur(12px);
+  animation: startup-breathe 3.2s ease-in-out infinite;
+}
+.startup-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  animation: startup-rise .5s cubic-bezier(.22, .8, .3, 1) both;
+}
+.startup-logo {
+  width: 92px;
+  height: 92px;
+  padding: 16px;
+  border-radius: 26px;
+  background: linear-gradient(145deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, .03));
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 26px 60px rgba(0, 0, 0, .55), 0 0 80px rgba(100, 160, 255, .28);
+  animation: startup-float 2.8s ease-in-out infinite;
+}
+.startup-logo img { width: 100%; height: 100%; object-fit: contain; }
+.startup-content h1 { margin: 22px 0 6px; font-size: 30px; font-weight: 650; letter-spacing: .05em; }
+.startup-tagline { margin: 0; font-size: 10px; letter-spacing: .34em; color: #8ea3c0; }
+.startup-progress { width: 176px; height: 3px; margin-top: 30px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.startup-progress span { display: block; width: 42%; height: 100%; border-radius: 3px; background: linear-gradient(90deg, rgba(127, 176, 255, 0), #7fb0ff, rgba(127, 176, 255, 0)); animation: startup-sweep 1.25s ease-in-out infinite; }
+.startup-hint { margin: 12px 0 0; font-size: 11px; color: #7f90a8; letter-spacing: .08em; }
+@keyframes startup-rise { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes startup-float { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.015); } }
+@keyframes startup-breathe { 0%, 100% { opacity: .65; transform: scale(1); } 50% { opacity: 1; transform: scale(1.06); } }
+@keyframes startup-sweep { 0% { transform: translateX(-130%); } 100% { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) {
+  .startup-glow, .startup-content, .startup-logo, .startup-progress span { animation: none; }
+}
+
+/* highlight.js 默认主题是浅色配色；暗色主题下换成可读的代码色。 */
+:root .hljs { color: var(--text); background: transparent; }
+:root .hljs-comment,
+:root .hljs-quote { color: var(--syntax-comment); font-style: italic; }
+:root .hljs-keyword,
+:root .hljs-selector-tag,
+:root .hljs-literal,
+:root .hljs-doctag,
+:root .hljs-formula { color: var(--syntax-keyword); }
+:root .hljs-string,
+:root .hljs-addition,
+:root .hljs-attribute,
+:root .hljs-meta .hljs-string { color: var(--syntax-string); }
+:root .hljs-number,
+:root .hljs-built_in,
+:root .hljs-symbol,
+:root .hljs-bullet { color: var(--syntax-number); }
+:root .hljs-title,
+:root .hljs-function .hljs-title,
+:root .hljs-section,
+:root .hljs-name,
+:root .hljs-selector-id,
+:root .hljs-selector-class { color: var(--syntax-function); }
+:root .hljs-type,
+:root .hljs-class .hljs-title { color: var(--syntax-type); }
+:root .hljs-variable,
+:root .hljs-template-variable,
+:root .hljs-attr,
+:root .hljs-property { color: var(--syntax-variable); }
+:root .hljs-regexp,
+:root .hljs-link { color: var(--syntax-string); }
+:root .hljs-deletion { color: var(--syntax-invalid); }
+:root .hljs-emphasis { font-style: italic; }
+:root .hljs-strong { font-weight: 700; }

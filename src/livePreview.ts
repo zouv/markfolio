@@ -426,6 +426,14 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions, math:
       const last = doc.lineAt(range.to).number;
       for (let line = first; line <= last; line++) activeLines.add(line);
     }
+  // 有实际选区（非光标）时给覆盖行打标记：活动行背景与引用竖线在选区上要让位给选区色。
+  const selectedLines = new Set<number>();
+  for (const range of state.selection.ranges)
+    if (!range.empty) {
+      const first = doc.lineAt(range.from).number;
+      const last = doc.lineAt(range.to).number;
+      for (let line = first; line <= last; line++) selectedLines.add(line);
+    }
   const revealed = state.field(revealBlock, false);
   const isRevealed = (from: number, to: number) => !!revealed && from >= revealed.from && to <= revealed.to;
   const frontRange = front.header ? { from: 0, to: front.header.length } : null;
@@ -436,6 +444,8 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions, math:
     const last = doc.lineAt(Math.max(0, Math.min(Math.max(from, to - 1), doc.length))).number;
     for (let line = first; line <= last; line++) ranges.push(Decoration.line({ class: cls }).range(doc.line(line).from));
   };
+  for (const line of selectedLines)
+    ranges.push(Decoration.line({ class: "cm-live-selected" }).range(doc.line(line).from));
 
   if (frontRange) {
     if (intersects(state, frontRange.from, frontRange.to) || isRevealed(frontRange.from, frontRange.to)) styleLines(frontRange.from, frontRange.to, "cm-live-frontmatter-source");
@@ -501,7 +511,10 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions, math:
             ranges.push(Decoration.mark({ class: "cm-live-code" }).range(node.from, node.to));
             break;
           case "Link":
+            ranges.push(Decoration.mark({ class: "cm-live-link" }).range(node.from, node.to));
+            break;
           case "Autolink":
+            // 自动链接的地址本身就是可见文本，不能像 [标签](地址) 那样隐藏 URL 子节点。
             ranges.push(Decoration.mark({ class: "cm-live-link" }).range(node.from, node.to));
             break;
           case "Blockquote":
@@ -524,11 +537,18 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions, math:
           case "CodeMark":
           case "SetextHeadingMark":
           case "Escape":
-          case "LinkMark":
           case "LinkTitle":
-          case "URL":
           case "Comment":
             hideMarker(ranges, atomic, node.from, node.to, reveal);
+            break;
+          case "LinkMark":
+            hideMarker(ranges, atomic, node.from, node.to, reveal);
+            break;
+          case "URL":
+            // 裸地址（GFM 自动链接）的 URL 就是正文本身；只有 [标签](地址) 里的地址需要隐藏。
+            if (node.node.parent?.name === "Link")
+              hideMarker(ranges, atomic, node.from, node.to, reveal);
+            else ranges.push(Decoration.mark({ class: "cm-live-link" }).range(node.from, node.to));
             break;
           case "QuoteMark":
             hideMarker(ranges, atomic, node.from, node.to, reveal);
@@ -641,7 +661,9 @@ type LiveFieldValue = Built & {
 };
 
 function selectionKey(state: EditorState) {
-  return state.selection.ranges.map((range) => `${state.doc.lineAt(range.from).number}-${state.doc.lineAt(range.to).number}`).join(",");
+  return state.selection.ranges
+    .map((range) => `${state.doc.lineAt(range.from).number}-${state.doc.lineAt(range.to).number}${range.empty ? "" : "+"}`)
+    .join(",");
 }
 
 export function livePreview(options: LivePreviewOptions): Extension {

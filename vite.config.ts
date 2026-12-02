@@ -15,7 +15,8 @@ export default defineConfig({
     host: devUrl.hostname,
     port: Number(devUrl.port || (devUrl.protocol === "https:" ? 443 : 80)),
     strictPort: true,
-    watch: { ignored: ["**/src-tauri/**"] },
+    // dist/ 是打包发布目录：开发服务器若监视它，会持有目录句柄，导致 package 移动旧产物时报 Access denied。
+    watch: { ignored: ["**/src-tauri/**", "**/dist/**", "**/.runtime/**"] },
   },
   build: {
     outDir: "dist/web",

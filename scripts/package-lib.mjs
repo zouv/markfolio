@@ -209,19 +209,27 @@ function verifyZip(zipPath, expectedEntries) {
 }
 
 function renamePackageDirectory(source, target, root) {
+  const retries = Number(process.env.MARKFOLIO_PACKAGE_RENAME_RETRIES ?? 60);
+  const maxAttempts = Number.isFinite(retries) && retries >= 0 ? retries : 60;
   for (let attempt = 0; ; attempt++) {
     try { fs.renameSync(source, target); return; }
     catch (error) {
       if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-      if (attempt >= 12) {
+      if (attempt >= maxAttempts) {
         // Move-Item uses the native Windows rename path when Node's directory rename fails.
-        execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
-          fileURLToPath(new URL('./move-package.ps1', import.meta.url)),
-          '-WorkspaceRoot', root, '-Source', source, '-Destination', target], { stdio: 'pipe' });
+        try {
+          execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File',
+            fileURLToPath(new URL('./move-package.ps1', import.meta.url)),
+            '-WorkspaceRoot', root, '-Source', source, '-Destination', target], { stdio: 'pipe' });
+        } catch (nativeError) {
+          throw new Error(`无法移动 ${source}：文件仍被其他程序占用（可能是资源管理器打开了该目录、杀毒扫描或开发服务器）。请关闭占用后重试。原始错误：${nativeError.message}`);
+        }
         return;
       }
-      // Fresh installers can briefly be held by Windows file scanners.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 350);
+      if (attempt === Math.min(8, maxAttempts - 1))
+        console.warn(`[wait] ${source} 正被其他进程占用，继续重试（最多约 60 秒）…`);
+      // Fresh installers can briefly be held by Windows file scanners / indexers.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt < 10 ? 300 : 1000);
     }
   }
 }
@@ -229,8 +237,6 @@ function renamePackageDirectory(source, target, root) {
 export function publishPackageSet(root, stage, dist) {
   const backup = path.join(stage, 'previous');
   ensureDir(backup);
-  const saved = [];
-  const promoted = [];
   const isInside = (target) => {
     const relative = path.relative(root, target);
     return relative && !relative.startsWith('..') && !path.isAbsolute(relative);
@@ -240,17 +246,28 @@ export function publishPackageSet(root, stage, dist) {
       throw new Error('Package target escapes workspace');
     }
   }
+  // Windows 资源管理器会持有 dist/release 与 unpack 目录本身；此时重命名顶层目录会
+  // Access denied，但这些目录中的条目可以逐个移入/移出。按条目替换内容可避开锁。
+  const promoted = new Set();
+  const entriesOf = (directory) =>
+    fs.existsSync(directory) && fs.statSync(directory).isDirectory() ? fs.readdirSync(directory) : [];
   try {
     for (const name of ['dev', 'release']) {
       const source = path.join(stage, name);
       const target = path.join(dist, name);
       const old = path.join(backup, name);
-      if (fs.existsSync(target)) {
-        renamePackageDirectory(target, old, root);
-        saved.push(name);
+      ensureDir(old);
+      if (fs.existsSync(target) && !fs.statSync(target).isDirectory())
+        throw new Error(`Package target is not a directory: ${target}`);
+      for (const entry of entriesOf(target)) {
+        renamePackageDirectory(path.join(target, entry), path.join(old, entry), root);
       }
-      renamePackageDirectory(source, target, root);
-      promoted.push(name);
+      ensureDir(target);
+      const entries = entriesOf(source);
+      if (entries.length > 0) promoted.add(name);
+      for (const entry of entries) {
+        renamePackageDirectory(path.join(source, entry), path.join(target, entry), root);
+      }
     }
   } catch (error) {
     const rollback = [];
@@ -259,8 +276,11 @@ export function publishPackageSet(root, stage, dist) {
       const target = path.join(dist, name);
       const old = path.join(backup, name);
       try {
-        if (promoted.includes(name) && fs.existsSync(target)) renamePackageDirectory(target, source, root);
-        if (saved.includes(name) && fs.existsSync(old)) renamePackageDirectory(old, target, root);
+        if (promoted.has(name))
+          for (const entry of entriesOf(target))
+            renamePackageDirectory(path.join(target, entry), path.join(source, entry), root);
+        for (const entry of entriesOf(old))
+          renamePackageDirectory(path.join(old, entry), path.join(target, entry), root);
       } catch (rollbackError) {
         rollback.push(rollbackError.message);
       }

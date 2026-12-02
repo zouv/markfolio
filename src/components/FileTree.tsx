@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   Link,
+  LocateFixed,
   MapPin,
   PanelRight,
   Pencil,
@@ -37,6 +38,7 @@ export default function FileTree({
 }) {
   const state = useApp();
   const [menu, setMenu] = useState<TreeMenu>();
+  const treeRef = useRef<HTMLDivElement>(null);
   const id = session.info.id;
   const closeMenu = () => setMenu(undefined);
   useEffect(() => {
@@ -84,12 +86,36 @@ export default function FileTree({
   const expand = (path: string) => {
     void state.expand(id, path).catch((error) => state.setNotice(displayError(error)));
   };
+  const locateCurrent = () => {
+    const path = session.file;
+    if (!path) return;
+    void (async () => {
+      const folders = path.split("/").slice(0, -1);
+      let directory = "";
+      for (const folder of folders) {
+        directory = directory ? `${directory}/${folder}` : folder;
+        if (!useApp.getState().sessions[id]?.expanded.includes(directory))
+          await state.expand(id, directory);
+      }
+      state.selectFiles(id, [path]);
+      let tries = 0;
+      const reveal = () => {
+        const row = treeRef.current?.querySelector<HTMLElement>(`.tree-row[data-path="${CSS.escape(path)}"]`);
+        if (row) {
+          row.scrollIntoView({ block: "nearest" });
+          row.focus();
+        } else if (tries++ < 30) requestAnimationFrame(reveal);
+      };
+      requestAnimationFrame(reveal);
+    })().catch((error) => state.setNotice(displayError(error)));
+  };
 
   function render(directory: string, depth: number): React.ReactNode {
     return [...(session.tree[directory] ?? [])].sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || (a.isDirectory && b.isDirectory ? ((state.settings.folderSort === "modified" ? b.modified - a.modified : a.name.localeCompare(b.name, state.settings.locale, { numeric: true })) * (state.settings.folderSortReverse ? -1 : 1)) : a.name.localeCompare(b.name, state.settings.locale, { numeric: true }))).map((entry) => (
       <div key={entry.path}>
         <div
           role="treeitem"
+          data-path={entry.path}
           aria-selected={session.selected.includes(entry.path)}
           aria-expanded={entry.isDirectory ? session.expanded.includes(entry.path) : undefined}
           className={`tree-row ${session.selected.includes(entry.path) ? "selected" : ""}`}
@@ -176,12 +202,16 @@ export default function FileTree({
           <IconButton label={t("刷新文件树")} onClick={() => void state.refresh(id)}>
             <RefreshCw size={14} />
           </IconButton>
+          <IconButton label={t("定位当前打开的文档")} disabled={!session.file} onClick={locateCurrent}>
+            <LocateFixed size={14} />
+          </IconButton>
         </div>
       </div>
       <div
         className="tree-scroll"
         role="tree"
         tabIndex={0}
+        ref={treeRef}
         aria-multiselectable="true"
         aria-label={t("工作目录文件树")}
         onDragOver={(event) => {

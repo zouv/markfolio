@@ -9,6 +9,7 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   FolderOpen,
   FilePlus2,
@@ -85,6 +86,8 @@ import { TagSidebar, PropertiesDialog, StatisticsDialog, QuickOpen, visibleNotes
 import TitleBar from "./components/TitleBar";
 import FileTabs from "./components/FileTabs";
 import AboutDialog from "./components/AboutDialog";
+import StartupSplash from "./components/StartupSplash";
+import { restoreWindowState, trackWindowState } from "./windowState";
 import type { Dispose } from "./plugins/sdk";
 
 export default function App() {
@@ -105,12 +108,17 @@ export default function App() {
   const [paletteQuery, setPaletteQuery] = useState("");
   const [showPanels, setShowPanels] = useState(false);
   const [listMenu, setListMenu] = useState<{ x: number; y: number }>();
+  const [externalLink, setExternalLink] = useState<{ host: string; href: string }>();
   const menuQueue = useRef(Promise.resolve());
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const dispatchRef = useRef<(id: string) => Promise<void>>(async () => {});
   const allowClose = useRef(false);
   const deferredText = useDeferredValue(buffer?.text ?? "");
+  const [splash, setSplash] = useState<"shown" | "leaving" | "hidden">(() =>
+    api.isTauriRuntime() ? "shown" : "hidden",
+  );
+  const mountedAt = useRef(performance.now());
   const menuSignature = JSON.stringify(
     coreCommands.map(([id, name, shortcut]) => {
       const hasWorkspace = !!session?.info.available;
@@ -231,6 +239,28 @@ export default function App() {
   }, [locale]);
   useEffect(()=>{const media=(event:Event)=>setTool({type:"media",...(event as CustomEvent<{workspace:string;path:string}>).detail});window.addEventListener("markfolio-media",media);return()=>window.removeEventListener("markfolio-media",media);},[]);
   useEffect(() => {
+    const open = (event: Event) =>
+      setExternalLink((event as CustomEvent<{ host: string; href: string }>).detail);
+    window.addEventListener("markfolio-external-link", open);
+    return () => window.removeEventListener("markfolio-external-link", open);
+  }, []);
+  const allowExternalLink = async () => {
+    if (!externalLink) return;
+    const current = useApp.getState();
+    current.updateSettings({
+      externalLinkHosts: [
+        ...new Set([...current.settings.externalLinkHosts, externalLink.host]),
+      ],
+    });
+    try {
+      await current.persistSettings();
+      await api.openExternalLink(externalLink.href);
+      setExternalLink(undefined);
+    } catch (error) {
+      state.setNotice(displayError(error));
+    }
+  };
+  useEffect(() => {
     const plugins = state.plugins;
     for(const definition of definitions())if(!["daily-note","markdown-tools","word-statistics"].includes(definition.manifest.id)&&!plugins.some(bundle=>bundle.manifest.id===definition.manifest.id))removePlugin(definition.manifest.id);
     void Promise.all(
@@ -258,6 +288,47 @@ export default function App() {
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [state.settings.theme]);
+  useEffect(() => {
+    if (!api.isTauriRuntime()) return;
+    const win = getCurrentWindow();
+    let cancelled = false;
+    void (async () => {
+      // 启动时先显示独立的欢迎层（不显示主界面），窗口在首帧后立即出现，避免白屏或长时间空窗口。
+      const maximized = win.label === "main" ? await restoreWindowState(win) : false;
+      // 隐藏窗口里的 requestAnimationFrame 可能被 WebView2 暂停，用定时器给首帧留出时间。
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 40));
+      if (cancelled) return;
+      // 欢迎层是固定品牌深色，窗口/WebView 底色先与之一致，避免显示瞬间的白色底。
+      await getCurrentWebviewWindow().setBackgroundColor("#0d1624").catch(() => {});
+      if (maximized) await win.maximize();
+      await win.show();
+      await win.setFocus().catch(() => {});
+    })().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (splash === "hidden" || !state.ready) return;
+    // 主界面就绪后至少展示一小段欢迎动效，再淡出，避免一闪而过。
+    const wait = Math.max(0, 650 - (performance.now() - mountedAt.current));
+    const leave = window.setTimeout(() => setSplash("leaving"), wait);
+    const hide = window.setTimeout(() => setSplash("hidden"), wait + 320);
+    return () => {
+      window.clearTimeout(leave);
+      window.clearTimeout(hide);
+    };
+    // 只在就绪时调度一次；不能依赖 splash，否则切到 leaving 会清掉卸载计时器。
+  }, [state.ready]);
+  useEffect(() => {
+    if (!api.isTauriRuntime() || splash !== "hidden") return;
+    const background = document.documentElement.dataset.theme === "dark" ? "#202734" : "#f9fafc";
+    void getCurrentWebviewWindow().setBackgroundColor(background).catch(() => {});
+  }, [splash, state.settings.theme]);
+  useEffect(() => {
+    if (!api.isTauriRuntime() || getCurrentWindow().label !== "main") return;
+    return trackWindowState(getCurrentWindow());
+  }, []);
   useEffect(() => {
     setQuery(session?.query ?? "");
   }, [state.active, session?.folder]);
@@ -381,6 +452,7 @@ export default function App() {
         setDialog(undefined);
         setQuick(undefined);
         setListMenu(undefined);
+        setExternalLink(undefined);
         if (about) requestAnimationFrame(() => document.querySelector<HTMLElement>(".app-menu-trigger")?.focus());
         return;
       }
@@ -417,6 +489,14 @@ export default function App() {
         }
       });
       if (!command) return;
+      // 编辑/格式化命令只作用于聚焦的编辑器；否则在快速搜索、文档列表或设置输入框里
+      // 按 Ctrl+A 会误选整篇文档。
+      const keyTarget = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        (command.id.startsWith("edit.") || command.id.startsWith("format.")) &&
+        !keyTarget?.closest(".cm-editor")
+      )
+        return;
       if (
         binding === "Delete" &&
         !(event.target as HTMLElement).closest(".tree-scroll,.file-list-scroll")
@@ -1164,6 +1244,19 @@ export default function App() {
         </>
       )}
       {quick && session && <div className="modal-backdrop"><section className="modal palette-modal quick-open-modal" role="dialog" aria-modal="true" aria-label={quick==="link"?t("选择笔记链接"):t("快速搜索")}><button className="modal-close" onClick={()=>setQuick(undefined)}><X size={18}/></button><QuickOpen workspace={state.active} insertLink={quick==="link"} close={()=>setQuick(undefined)} /></section></div>}
+      {externalLink && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setExternalLink(undefined); }}>
+          <section className="modal" role="dialog" aria-modal="true" aria-label={t("打开外部链接")}>
+            <h2>{t("打开外部链接")}</h2>
+            <p>{t("在默认浏览器打开")}<strong>{externalLink.host}</strong>{t("？允许后，今后将直接打开这个网站的链接。")}</p>
+            <p className="muted" style={{ overflowWrap: "anywhere" }}>{externalLink.href}</p>
+            <div className="modal-actions">
+              <button className="secondary" onClick={() => setExternalLink(undefined)}>{t("取消")}</button>
+              <button className="primary" onClick={() => void allowExternalLink()}>{t("允许并打开")}</button>
+            </div>
+          </section>
+        </div>
+      )}
       <PluginDialogs/>
       {dialog?.type === "about" && <AboutDialog close={closeAbout} openNotices={openNoticesFromAbout} />}
       {tool&&<ToolWindow target={tool} close={()=>setTool(undefined)}/>}
@@ -1342,6 +1435,7 @@ export default function App() {
           </section>
         </div>
       )}
+      {splash !== "hidden" && <StartupSplash leaving={splash === "leaving"} />}
     </div>
   );
 }

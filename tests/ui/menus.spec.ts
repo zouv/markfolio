@@ -32,6 +32,17 @@ test("文档列表右键提供复制菜单，移动对话框使用目录选择�
   await expect(dialog.locator(".text-input")).toHaveCount(0);
 });
 
+test("文件树定位按钮选中并聚焦当前打开的文档", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { useApp } = await import("/src/store.ts");
+    useApp.getState().selectFiles("notes", ["第二篇.md"]);
+  });
+  await page.getByRole("button", { name: "定位当前打开的文档" }).click();
+  const row = page.locator(".tree-row").filter({ hasText: "开始使用.md" });
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toBeFocused();
+});
+
 test("中间栏与文档标题区保持紧凑", async ({ page }) => {
   const heights = await page.evaluate(() => {
     const height = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().height ?? 0;

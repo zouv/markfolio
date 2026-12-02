@@ -14,11 +14,28 @@ async function select(page: Page, from: number, to = from) {
   await page.evaluate(async({url,from,to})=>{const {codeMirror}=await import(/* @vite-ignore */ url);const view=codeMirror.view.EditorView.findFromDOM(document.querySelector(".cm-editor")!);view.dispatch({selection:{anchor:from,head:to}});view.focus();},{url,from,to});
   await page.waitForTimeout(150);
 }
-async function setEditor(page: Page, text: string, editorMode: "markdown"|"rich" = "rich", mode: "editor"|"split"|"preview" = "editor") {
-  await page.evaluate(async({text,editorMode,mode})=>{const {useApp}=await import("/src/store.ts");const state=useApp.getState();state.edit("notes",state.sessions.notes.file,text);state.updateSettings({editorMode,mode});},{text,editorMode,mode});
+async function setEditor(page: Page, text: string, editorMode: "markdown"|"rich" = "rich", mode: "editor"|"split"|"preview" = "editor", theme?: "light"|"dark") {
+  await page.evaluate(async({text,editorMode,mode,theme})=>{const {useApp}=await import("/src/store.ts");const state=useApp.getState();state.edit("notes",state.sessions.notes.file,text);state.updateSettings({editorMode,mode,...(theme?{theme}:{})});},{text,editorMode,mode,theme});
   await page.waitForTimeout(300);
   if (mode !== "preview") await select(page, text.length);
   await page.waitForTimeout(200);
+}
+
+function color(value: string): [number, number, number] {
+  const match = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : [0, 0, 0];
+}
+function contrast(first: string, second: string): number {
+  const luminance = ([r, g, b]: [number, number, number]) => {
+    const channel = (value: number) => {
+      const v = value / 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+  };
+  const a = luminance(color(first));
+  const b = luminance(color(second));
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
 test("Markdown 实时预览：非活动行渲染，活动行显示源码", async ({ page }) => {
@@ -39,7 +56,7 @@ test("Markdown 实时预览：非活动行渲染，活动行显示源码", async
   await page.locator(".cm-line").filter({ hasText: "普通" }).click();
   await expect(page.locator(".cm-content")).toContainText("**加粗**");
   await expect(page.locator(".cm-live-marker").first()).toBeVisible();
-  expect(await page.locator(".cm-activeLine").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  expect(await page.locator(".cm-activeLine").evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
   await page.keyboard.press("End");
   await page.keyboard.type("新增");
   expect(await source(page)).toBe(original.replace("~~删除~~。", "~~删除~~。新增"));
@@ -50,6 +67,125 @@ test("渲染标题时不保留标题标记后的空格", async ({ page }) => {
   const heading = page.locator(".cm-live-h2");
   await expect(heading).toHaveCount(1);
   expect((await heading.textContent())?.startsWith("1130")).toBe(true);
+});
+
+test("自动链接的地址在实时预览中保持可见", async ({ page }) => {
+  const original = "官网:\nhttps://example.com/docs\n\n正文。\n";
+  await setEditor(page, original, "markdown", "editor");
+  await select(page, 0);
+  const link = page.locator(".cm-live-link");
+  await expect(link).toContainText("https://example.com/docs");
+  expect(await page.locator(".cm-content").textContent()).toContain("https://example.com/docs");
+  const colors = await link.evaluate((element) => [
+    getComputedStyle(element).color,
+    ...[...element.querySelectorAll("span")].map((span) => getComputedStyle(span).color),
+  ]);
+  expect(new Set(colors).size).toBe(1);
+});
+
+test("Ctrl+点击编辑区链接触发外部链接确认", async ({ page }) => {
+  const original = "链接：https://example.com/docs\n";
+  await setEditor(page, original, "markdown", "editor");
+  await select(page, 0);
+  await page.locator(".cm-live-link").first().click({ modifiers: ["Control"] });
+  const dialog = page.getByRole("dialog", { name: "打开外部链接" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("example.com");
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test("多行选区背景与正文列对齐，代码块/引用不引入额外左缩进", async ({ page }) => {
+  const original = "# 标题\n\n```js\nconst answer = 42;\n```\n\n> 引用文字\n\n普通段落。\n";
+  await setEditor(page, original, "markdown", "editor");
+  await select(page, 0, original.length);
+  const info = await page.evaluate(() => {
+    const line = document.querySelector<HTMLElement>(".cm-line")!;
+    const style = getComputedStyle(line);
+    const lineRect = line.getBoundingClientRect();
+    const quote = document.querySelector<HTMLElement>(".cm-live-quote");
+    const code = document.querySelector<HTMLElement>(".cm-live-codeblock-source");
+    return {
+      textLeft: lineRect.left + parseFloat(style.paddingLeft),
+      textRight: lineRect.right - parseFloat(style.paddingRight),
+      linePadding: parseFloat(style.paddingLeft),
+      quotePadding: quote ? parseFloat(getComputedStyle(quote).paddingLeft) : null,
+      quoteBackground: quote ? getComputedStyle(quote).backgroundImage : null,
+      quoteSelected: quote?.classList.contains("cm-live-selected") ?? false,
+      codeClip: code ? getComputedStyle(code).backgroundClip : null,
+      rects: [...document.querySelectorAll<HTMLElement>(".cm-selectionBackground")].map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, right: rect.right };
+      }),
+    };
+  });
+  expect(info.rects.length).toBeGreaterThan(0);
+  for (const rect of info.rects) {
+    expect(rect.left).toBeGreaterThanOrEqual(info.textLeft - 1);
+    expect(rect.right).toBeLessThanOrEqual(info.textRight + 1);
+  }
+  expect(info.quotePadding).toBe(info.linePadding);
+  expect(info.quoteSelected).toBe(true);
+  expect(info.quoteBackground).toBe("none");
+  expect(info.codeClip).toBe("content-box");
+});
+
+test("活动行使用整行色块，有选区时让位给选区色", async ({ page }) => {
+  const original = "第一行文字\n第二行文字\n";
+  await setEditor(page, original, "markdown", "editor");
+  await select(page, 0);
+  const cursor = await page.evaluate(() => {
+    const line = document.querySelector<HTMLElement>(".cm-activeLine")!;
+    return {
+      background: getComputedStyle(line).backgroundColor,
+      selected: line.classList.contains("cm-live-selected"),
+    };
+  });
+  expect(cursor.selected).toBe(false);
+  expect(cursor.background).not.toBe("rgba(0, 0, 0, 0)");
+
+  await select(page, 0, original.length);
+  const selected = await page.evaluate(() => {
+    const line = document.querySelector<HTMLElement>(".cm-activeLine")!;
+    return {
+      background: getComputedStyle(line).backgroundColor,
+      selected: line.classList.contains("cm-live-selected"),
+    };
+  });
+  expect(selected.selected).toBe(true);
+  expect(selected.background).toBe("rgba(0, 0, 0, 0)");
+});
+
+test("Markdown 标记与代码高亮在浅色/暗色主题下保持可读", async ({ page }) => {
+  const original = "## 标题\n\n```js\nconst answer = 42;\n// comment\n```\n";
+  for (const theme of ["light", "dark"] as const) {
+    await setEditor(page, original, "markdown", "editor", theme);
+    await select(page, 0);
+    const token = await page.locator(".cm-live-marker").first().evaluate((element) => ({
+      color: getComputedStyle(element).color,
+      opacity: getComputedStyle(element).opacity,
+      background: getComputedStyle(document.querySelector(".cm-editor")!).backgroundColor,
+    }));
+    expect(token.opacity).toBe("1");
+    expect(contrast(token.color, token.background)).toBeGreaterThanOrEqual(4.5);
+
+    await select(page, original.length);
+    const code = await page.locator(".cm-live-codeblock").evaluate((element) => {
+      const read = (selector: string) => {
+        const node = element.querySelector(selector);
+        return node ? getComputedStyle(node).color : null;
+      };
+      return {
+        background: getComputedStyle(element).backgroundColor,
+        keyword: read(".hljs-keyword"),
+        string: read(".hljs-string"),
+        comment: read(".hljs-comment"),
+      };
+    });
+    for (const key of ["keyword", "string", "comment"] as const) {
+      if (code[key]) expect(contrast(code[key]!, code.background)).toBeGreaterThanOrEqual(4.5);
+    }
+  }
 });
 
 test("富文本模式可直接编辑每一行并写回 Markdown", async ({ page }) => {

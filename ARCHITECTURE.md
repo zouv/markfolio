@@ -21,7 +21,9 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 
 | 位置 | 职责 |
 |---|---|
-| src/main.tsx、App.tsx | React 挂载、主布局、对话框调度、自动保存、原生事件 |
+| src/main.tsx、App.tsx | React 挂载、主布局、对话框调度、自动保存、原生事件、启动显示与窗口状态调度 |
+| src/components/StartupSplash.tsx | 启动欢迎层：品牌图标与进度动效，主界面就绪后淡出 |
+| src/windowState.ts | 主窗口尺寸/位置/最大化状态：localStorage 持久化、恢复与显示前校验 |
 | src/components/TitleBar.tsx | 自绘标题栏：应用菜单、工作目录页签排序/关闭、窗口命令与缩放手柄 |
 | src/components/MenuBar.tsx | 标题栏菜单栏：读取 menu.json 渲染文件/编辑/视图等下拉菜单，复用命令启用与勾选状态 |
 | src/components/FileTabs.tsx | 列表+编辑器顶部的文档页签栏：切换、关闭、右键菜单（相对/完整路径复制、资源管理器定位）与未打开状态 |
@@ -32,7 +34,8 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | src/fileOperations.ts、settings.ts | 批量文件操作与变更摘要、设置草稿差量合并和搜索目录 |
 | src/components/ | 文件树、设置、冲突比较、按钮及插件面板 |
 | src/store.ts、types.ts | 工作区独立会话、文档缓冲、保存队列、类型与相对路径 |
-| src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰、编辑器命令与设置重配 |
+| src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰、主题化语法高亮（`syntaxColors`）、编辑器命令与设置重配；Ctrl/Cmd+点击链接经 linkActions.ts 打开 |
+| src/linkActions.ts | 编辑区链接打开：相对笔记/附件/媒体与 HTTPS 外链，复用 externalLinkHosts 允许规则 |
 | src/markdown.ts、Preview.tsx | Markdown 解析、标题锚点、任务切换、附件与图表渲染 |
 | src/api.ts | 所有 IPC 的唯一 TypeScript 封装 |
 | src/plugins/sdk.ts、runtime.ts、isolated.ts、public/plugin-frame.* | SDK 1/2、工作区实例、默认隔离 Worker/iframe 与显式可信 ESM、生命周期 |
@@ -61,13 +64,15 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 工作目录页签 | TitleBar：order/active、closeWorkspace、moveWorkspace、右键菜单（资源管理器打开目录）；+ 调用 openWorkspace 后插入到右侧 |
 | 文档页签 | FileTabs：session.documents 为页签集合、session.file 为活动项；store::closeDocument；editorActions.prune；右键复制相对/完整路径 |
 | 文档列表右键 | DocumentList：标题与篇数同行、排序/反转/摘要详情为统一按钮组（自定义排序菜单）；空白区右键新建笔记或在资源管理器中打开；笔记菜单复用 NoteMenuItems；完整路径走 Rust `copy_entry_path` |
-| 文件树右键与目录展开 | FileTree：顶部显示工作区名+显示/隐藏第二栏，不再显示根目录行；笔记菜单复用 NoteMenuItems；目录菜单新建笔记/目录、复制路径、资源管理器打开；空白右键根目录新建；目录左键单击展开/收起 |
+| 文件树右键与目录展开 | FileTree：顶部显示工作区名+显示/隐藏第二栏与刷新/定位当前文档按钮，不再显示根目录行；笔记菜单复用 NoteMenuItems；目录菜单新建笔记/目录、复制路径、资源管理器打开；空白右键根目录新建；目录左键单击展开/收起 |
+| 编辑区链接打开 | Editor 的 domEventHandlers mousedown → linkTargetAt（Link/Autolink/URL）→ linkActions::openMarkdownLink；Ctrl/Cmd+点击生效，外链沿用 externalLinkHosts 确认规则 |
 | 移动目录选择 | App::submitEntry 的 move/batch-move 分支；DirectoryPicker 调 `list_directory` 按需加载文件夹；operateFiles(...,"move",目标目录) 统一更新缓冲/历史/树 |
 | 快速搜索 | NoteManagement::QuickOpen、App 的 nav.quickOpen；跨工作目录 catalog/树回退、实时过滤与高亮 |
 | 关于对话框 | AboutDialog；应用菜单 app.about 打开，closeAbout 恢复焦点；第三方资源入口打开独立 ToolWindow |
 | 新建、移动、删除、复制、多选 | App::submitEntry、FileTree；fileOperations::operateFiles/moveEntry；store::selectFiles |
 | 自定义快捷键 | shortcuts::normalizeShortcut/validateShortcuts/effectiveShortcut；SettingsContent 的 keymap；App 的 keyboard（WebView 统一处理） |
 | 保存、目录状态 | createAppStore 的 save、refresh、openDocument、closeWorkspace、closeDocument、moveWorkspace、persistSettings；flushDocuments |
+| 启动与窗口状态 | 主窗口 config `visible=false` → App 挂载后立即恢复几何、把窗口/WebView 底色设为欢迎层深色并 `show` → 主界面 `state.ready` 后欢迎层淡出；`trackWindowState` 监听 Resized/Moved/CloseRequested 写 localStorage |
 | 文本编辑与撤销 | Editor、editorActions；状态缓存键为工作区 ID + 相对路径；capture/insertCaptured 保存并映射原选区，失败返回 false |
 | 富文本、表格、独立排序 | livePreview 的语法树装饰（活动行源码 / 富文本隐藏标记、工具栏切换样式）、tableEditing::editTable；settings::noteSortFor/noteSortPatch |
 | Markdown 渲染 | createRenderer、prepareMarkdown、createTOC、toggleTask；Preview |
@@ -95,6 +100,7 @@ contextFor 绑定实例工作区；synchronizePlugins 对照启用状态，创�
 - 菜单与快捷键：核心注册保留 coreCommands ID，插件命令带工作区命名空间 → 同一 overrides 用于应用菜单/命令面板/键盘 → 串行 update_menu 更新可用和勾选状态、先清旧绑定再设新绑定。自定义标题栏隐藏原生菜单，快捷键由 WebView 键盘处理器统一执行；原生菜单加速键关闭，避免同键触发两次；单独 Delete 仅作用于文件列表/树。
 - 标题栏菜单栏：MenuBar 读取 `src-tauri/menu.json` 渲染分组 → 每个菜单项用 App 的 menuSignature 结果（id/enabled/checked/shortcut）显示状态 → 点击经同一 run/dispatch 执行；menu.json 同时供隐藏原生菜单使用，改菜单分组或标题时两处一起生效。
 - 标题栏与窗口：主窗口 decorations=false → TitleBar 使用 data-tauri-drag-region 拖动/双击最大化 → 自绘最小化/最大化/关闭调用 window API → 边缘手柄 startResizeDragging；关闭仍进入 onCloseRequested 的保存/托盘/退出流程。
+- 启动显示与窗口状态：主窗口与笔记窗口 `visible=false` → App 挂载后立即恢复主窗口几何、把窗口/WebView 底色设为欢迎层深色并 `show`，同时渲染 `StartupSplash`；`state.ready` 后欢迎层至少展示约 650ms 再淡出，窗口底色随后切回主题色。窗口状态存 localStorage，尺寸用逻辑像素、位置用物理像素，离屏位置不恢复。
 - 工作目录/文件页签：工作目录页签绑定 state.order/active，拖动经 moveWorkspace 重排；文件页签来自 session.documents，点击 openDocument，关闭先保存再删除缓冲并由 editorActions.prune 清理编辑器缓存。
 - 快速搜索：Ctrl+P → QuickOpen 合并各工作目录 catalog（空索引回退文件树）→ 标题/路径/别名/标签模糊评分与高亮 → Enter 激活所属工作目录并打开笔记，#标题 跳转。
 - 检索：扫描或文件事件 → 按 mtime 纳秒与大小跳过未变文件 → SQLite 事务更新 catalog → 字段/排除/OR/短语/通配/日期筛选和评分。索引可删除重建；不缓存加密正文。
@@ -128,7 +134,7 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - scripts/sync-assets.mjs 从锁定包同步 OCR/PDF/公式字体，再调用 third-party.mjs 收集许可/署名和 MPL/EPL 组件包源码。public/third-party 为生成资源；许可证缺失阻止构建。新增 Rust 依赖后先跑 `node scripts/third-party.mjs`；上游 crate 没有许可文件时（如 `clipboard-win` 的 BSL-1.0）需在 `licenses/overrides/` 补标准文本并在 third-party.mjs 映射，否则 `beforeBuildCommand` 会让 `tauri build` / `package.bat` 失败。
 - scripts/package.mjs 在 Release/Debug 包中复制文档、插件示例、剪藏、第三方目录，并分别建立 unpack-manifest.json；安装器的 bundle.resources 带相同资源。
 - 运行时测试目录、日志及界面检查样本在被忽略的 .runtime；不捆绑真实用户文件。
-- 主窗口 `decorations=false`（笔记窗口同样自绘），TitleBar 负责拖动、最大化/还原、最小化、关闭与边缘缩放；capabilities 只额外开放这些窗口命令权限。原生菜单仍挂载但隐藏，且不注册加速键。
+- 主窗口 `decorations=false`（笔记窗口同样自绘），TitleBar 负责拖动、最大化/还原、最小化、关闭与边缘缩放；capabilities 只额外开放这些窗口命令权限，以及启动显示/窗口状态恢复所需的 show、set-focus、set-size、set-position、maximize、set-background-color 与 webview 的 set-webview-background-color。原生菜单仍挂载但隐藏，且不注册加速键。
 - tests/ui 与 playwright.config.ts 使用独立无头 Chrome 检查合成 React 交互，结果在 .runtime/ui-results；覆盖标题栏、文件页签、Ctrl+P、关于对话框与既有编辑器/插件流程，不验证真实文件 IPC 或原生窗口拖动。
 
 ## 7. 长期约束与已知局限
@@ -149,7 +155,18 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - 完整路径复制只能在 Rust 侧写剪贴板：网页只拿到相对路径；不要把工作目录 root 或绝对路径返回给 WebView。目录选择器只列文件夹，移动文件夹时禁用其自身及子目录，避免把目录移入自身。
 - 文档列表与文件树的笔记右键菜单复用 `NoteMenuItems`；新增/调整笔记菜单项只改共享组件，避免两栏菜单再次漂移。文件树目录左键同时切换当前目录与展开状态；空白区域右键菜单固定创建在根目录。
 - 右键菜单不要用全屏 `context-backdrop` 拦截：遮罩会让第二次右键落空并弹出 WebView 原生菜单。用 `window` 的 `pointerdown`（捕获）+ Escape 关闭，并只忽略 `.context-menu` 内部点击；这样右键另一项会直接切换到新菜单。排序下拉同理不要依赖原生 `select`（WebView2 深色弹层不可控），用自定义菜单。
-- 编辑器活动行不要用不透明背景：它会盖住 CodeMirror 的选区层，导致选中文字无法分辨。活动行保持透明，用左侧细线/行号颜色提示；选区背景继续使用 `--selection`。
+- 活动行使用整行 `--active-line` 色块表达（不再画左侧竖线）；有实际选区（非光标）的行由 livePreview 加 `cm-live-selected`，CSS 在该类上把活动行背景与引用竖线让位给选区色，避免不透明行背景盖住框选。引用行不要加 padding/border，竖线用背景画，框选时隐藏。
+- 编辑类快捷键（`edit.*` / `format.*`）只在事件目标位于 `.cm-editor` 内时执行；否则快速搜索、文档列表或输入框里的 Ctrl+A 会被全局捕获处理器截走，误选整篇文档。
+- 编辑器水平留白必须放在 `.cm-line` 上，不能放 `.cm-content`：CodeMirror 整行选区从 content 左边界 + 行内边距开始绘制，放在 content 上会让选区左右各多出内容内边距、压到行号一侧。块级 widget 不在 `.cm-line` 内，需要自带左右 `margin` 对齐正文列。
+- GFM 裸地址在语法树中是 Paragraph 下的 `URL` 节点（不是 `Autolink`）；只有父节点为 `Link` 的 URL 才是 `[标签](地址)` 的目标并应隐藏，其余 URL 是正文，必须保持可见并加 `.cm-live-link`。
+- 主窗口与笔记窗口启动时 `visible=false`；App 挂载后立即恢复几何并把窗口/WebView 底色设为欢迎层深色 `#0d1624` 再 `show`，`StartupSplash` 覆盖全屏，`state.ready` 后淡出（至少约 650ms）。等待首帧用 `setTimeout` 而不是 `requestAnimationFrame`（隐藏窗口里的 rAF 可能被 WebView2 暂停）。主窗口状态存 localStorage（`markfolio.window.main`），恢复前校验尺寸下限与显示器范围。浏览器测试环境不显示欢迎层，避免遮挡界面断言。
+- 窗口状态监听用的是第二个 `onCloseRequested`：监听器内必须 `event.preventDefault()`，否则 Tauri 的包装器会在这个监听里调用未授权的 `window.destroy`（即使 App 的关闭监听已 preventDefault，各监听拿到的 event 对象互不影响）。
+- Vite 的 `server.watch.ignored` 必须包含 `dist/`、`.runtime/` 与 `src-tauri/`：开发服务器监视 `dist/` 会持有待发布目录句柄，`package` 的发布阶段移动旧 `dist/release` 时会报 Access denied。
+- Windows 资源管理器也会持有 `dist/release` / `dist/release/unpack` 目录本身（即使窗口在别的目录，标签页/预览也可能持有）。`publishPackageSet` 因此不能重命名顶层发布目录，而要**逐条目**把旧内容移入 `stage/previous`、再把新内容移入原目录；`renamePackageDirectory` 对 EPERM/EBUSY/EACCES 重试约 60 秒。排查时可用 Sysinternals `handle64 -a <path>` 找到持有者。
+- WebView2 中 `window.confirm` 可能不弹出（用户侧表现为“点了没反应”）：编辑区外链确认走 `markfolio-external-link` 事件 + App 内确认框，不要再依赖 `window.confirm`。其余组件里残留的 `window.confirm` 同样应逐步迁移到应用内确认。
+- 语法高亮会给链接内部的 URL span 单独设置颜色；只给 `.cm-live-link` 父节点设置 `color` 时链接仍显示高亮色。需要 `.cm-editor .cm-live-link *` 这类更高优先级规则统一为强调色。
+- 不要依赖 CodeMirror 默认语法高亮色（`defaultHighlightStyle` 按浅色背景设计，暗色下 URL/关键字不可读）：`Editor.tsx` 的 `syntaxColors` 与 `styles.css` 的 `--syntax-*` 变量提供浅/暗两套配色；highlight.js 的 `github.css` 也用 `:root .hljs-*` 覆盖为同一组变量。新增直接依赖 `@lezer/highlight` 仅用于 `tags`。
+- Markdown 标记用 `--marker` 且不要再降低 opacity（浅色/暗色都需约 4.5:1 对比度）。块级源码行背景（代码块/表格/公式/Front Matter）用 `background-clip: content-box`；引用行不要加 padding/border（选区从行内边距后开始），竖线改用背景绘制，否则选区左侧会与正文列错位。
 - 图标由 docs/icons/_build.py 从 markfolio.svg 生成：无头 Edge 按 2048 渲染、洋红抠图后独立缩放；headless Edge 窗口高度比 `--window-size` 少约 92 px，脚本多开窗后再裁剪，避免底部截断。改图标后重跑脚本并核对 src-tauri/icons 与 docs/icons 输出一致。
 - 自定义标题栏下不要把快捷键交回原生菜单：WebView2 会先消费 Ctrl+P 等浏览器快捷键，且原生菜单加速键已关闭；核心命令统一走 App 的 keyboard 处理器，避免重复或漏触发。应用菜单的“退出”只显示系统级 `Alt+F4`，不再默认绑定 `Ctrl+Q`；`Alt+F4` 触发的是窗口关闭流程（受“关闭窗口时最小化到托盘”影响），菜单项本身仍直接请求退出。
 - `menu.json` 是菜单分组/标题的唯一来源：Rust 隐藏原生菜单与 React MenuBar 都读取它；新增核心命令时同时更新 coreCommands（执行/快捷键）与 menu.json（菜单位置），否则菜单栏不会出现该项。

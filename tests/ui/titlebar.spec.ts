@@ -80,6 +80,15 @@ test("快速搜索输入时即时过滤、高亮并支持空结果", async ({ pa
   await expect(dialog).toBeHidden();
 });
 
+test("快速搜索输入框中 Ctrl+A 只选中输入文本", async ({ page }) => {
+  await page.keyboard.press("Control+P");
+  const input = page.getByRole("dialog", { name: "快速搜索" }).getByRole("textbox", { name: "快速搜索" });
+  await input.fill("abc");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("xyz");
+  await expect(input).toHaveValue("xyz");
+});
+
 test("应用图标菜单可打开关于对话框并恢复焦点", async ({ page }) => {
   await page.getByRole("button", { name: "应用菜单" }).click();
   const menu = page.getByRole("menu", { name: "应用菜单" });

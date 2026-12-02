@@ -7,7 +7,8 @@ import { EditorState, Compartment, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { syntaxTree } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
 import {
   undo,
   redo,
@@ -26,6 +27,7 @@ import { sortSelectedLines } from "./metadata";
 import { vim } from "@replit/codemirror-vim";
 import { emacs } from "@replit/codemirror-emacs";
 import { livePreview } from "./livePreview";
+import { openMarkdownLink } from "./linkActions";
 import { editTable,type TableAction } from "./tableEditing";
 
 const states = new Map<string, EditorState>();
@@ -50,6 +52,26 @@ const bookmarks = codeMirrorState.StateField.define<Map<string, { from: number; 
 function key(workspace: string, path: string) {
   return `${workspace}:${path}`;
 }
+// 默认高亮色是为浅色背景设计的（深色主题下 URL/关键字接近不可读）；
+// 这里统一改用主题变量，浅色与暗色都保持可读。
+const syntaxColors = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.controlKeyword, tags.operatorKeyword], color: "var(--syntax-keyword)" },
+  { tag: [tags.atom, tags.bool, tags.number, tags.null], color: "var(--syntax-number)" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp, tags.escape], color: "var(--syntax-string)" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--syntax-comment)", fontStyle: "italic" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.macroName], color: "var(--syntax-function)" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--syntax-type)" },
+  { tag: [tags.variableName, tags.propertyName, tags.attributeName, tags.definition(tags.variableName), tags.local(tags.variableName)], color: "var(--syntax-variable)" },
+  { tag: [tags.url, tags.link], color: "var(--syntax-url)" },
+  { tag: tags.invalid, color: "var(--syntax-invalid)" },
+  { tag: [tags.meta, tags.processingInstruction, tags.contentSeparator, tags.punctuation, tags.bracket], color: "var(--marker)" },
+  { tag: tags.heading, color: "var(--text)", fontWeight: "600", textDecoration: "none" },
+  { tag: tags.strong, color: "var(--text)", fontWeight: "700" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.monospace, color: "var(--text)" },
+  { tag: tags.quote, color: "var(--muted)" },
+]);
 function theme(settings: Settings): Extension {
   return [
     EditorView.theme(
@@ -65,7 +87,10 @@ function theme(settings: Settings): Extension {
           lineHeight: String(settings.lineHeight),
           overflow: "auto",
         },
-        ".cm-content": { padding: "24px 18px 80px", minHeight: "100%" },
+        ".cm-content": { padding: "24px 0 80px", minHeight: "100%" },
+        // 水平内边距放在行上而不是内容上：CodeMirror 的整行选区从 content 左边界 + 行内边距
+        // 开始绘制，放在 content 上会让选区背景比正文多出左侧 18px。
+        ".cm-line": { padding: "0 20px 0 24px" },
         ".cm-gutters": {
           background: "var(--editor)",
           color: "var(--muted)",
@@ -75,7 +100,7 @@ function theme(settings: Settings): Extension {
           minWidth: "38px",
           padding: "0 8px",
         },
-        ".cm-activeLine": { background: "transparent", boxShadow: "inset 2px 0 var(--border)" },
+        ".cm-activeLine": { background: "var(--active-line)", boxShadow: "none" },
         ".cm-activeLineGutter": { background: "transparent", color: "var(--text)" },
         ".cm-cursor": { borderLeftColor: "var(--text)" },
         ".cm-selectionBackground": {
@@ -119,12 +144,24 @@ function createEditorState(
     doc: buffer.text,
     extensions: [
       basicSetup,
+      syntaxHighlighting(syntaxColors),
       bookmarks,
       liveConfiguration.of(livePreview(liveOptions(workspace, buffer.path, settings, readOnly))),
       markdown({ base: markdownLanguage, codeLanguages: languages }),
       configuration.of(theme(settings)),
       extensionConfiguration.of(extensionsFor(workspace)),
       EditorView.domEventHandlers({
+        mousedown(event, view) {
+          if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false;
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (pos === null) return false;
+          const href = linkTargetAt(view.state, pos);
+          if (!href) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          openMarkdownLink(workspace, buffer.path, href);
+          return true;
+        },
         paste(event, view) {
           if (view.state.readOnly) return false;
           const items = [...(event.clipboardData?.items ?? [])];
@@ -249,6 +286,19 @@ function linkNode(state: EditorState, from: number, to: number) {
   let node = syntaxTree(state).resolveInner(from, 1);
   while (node && node.name !== "Link") node = node.parent!;
   return node && node.from <= from && node.to >= to ? node : null;
+}
+/** Ctrl/Cmd+点击命中的链接目标；裸地址与自动链接的可见文本就是地址。 */
+function linkTargetAt(state: EditorState, pos: number): string | null {
+  let node = syntaxTree(state).resolveInner(pos, 1);
+  while (node && !["Link", "Autolink", "URL"].includes(node.name)) node = node.parent!;
+  if (!node) return null;
+  const target = node.name === "Link" ? node.getChild("URL") : node;
+  if (!target) return null;
+  const href = state.doc
+    .sliceString(target.from, target.to)
+    .trim()
+    .replace(/^<|>$/g, "");
+  return href || null;
 }
 function toggleLink(state: EditorState) {
   const { from, to } = state.selection.main;
