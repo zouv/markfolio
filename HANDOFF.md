@@ -2,15 +2,15 @@
 
 ## 状态快照
 
-- 最近更新：2026-12-02；分支 main；版本 0.6.0（发版进行中）；远程 origin = https://github.com/zouv/markfolio.git。
-- 0.6.0 发布进行中：Cargo.toml/Cargo.lock 已升至 0.6.0，CHANGELOG 已归档 `[0.6.0] - 2026-12-02`，Release Notes 在 `.runtime/release-notes.md`；测试与打包已通过，待提交、推送 main/v0.6.0 与上传 GitHub Release。
+- 最近更新：2026-12-02；分支 main；版本 0.6.0；远程 origin = https://github.com/zouv/markfolio.git。
+- 0.6.0 已发布：GitHub Release `v0.6.0`（https://github.com/zouv/markfolio/releases/tag/v0.6.0）已上传 Release/Debug zip、MSI、NSIS 与 SHA256SUMS；tag `v0.6.0` 指向发布提交 `93caadb`。
 - 本轮交付：文件树定位当前文档；编辑区 Ctrl/Cmd+点击链接（外链应用内确认）；裸链接可见且强调色；编辑/格式化快捷键聚焦隔离；多行选区与正文列对齐；活动行整行色块并在框选时让位；引用竖线框选时隐藏；独立启动欢迎动效；窗口尺寸/位置/最大化恢复；Vite 忽略 dist/.runtime；打包发布逐条目替换；Markdown 标记与语法高亮/代码块主题化配色。
 - 最后验证：`sh manager.sh check`（fmt/clippy/tsc）、44 项 Node、32 项 Rust（并行全套复现已知本地 API socket `10053`，单线程重跑通过）、60 项界面测试、`npm run web:build`、完整 `sh manager.sh package`（0.6.0 安装包/zip/SHA256SUMS）、`sh check-docs.sh --strict` 通过。窗口尺寸/位置与最大化恢复、Ctrl+点击外链确认框、链接强调色与启动欢迎层已在 `tauri dev`/WebView2 CDP 中实测。
-- 0.5.0 已发布（Release/Debug zip、MSI、NSIS、SHA256SUMS）；0.4.0 及更早的原生验收仍独立待补，0.6.0 真实桌面验收待用户完成。
+- 0.5.0 已发布；0.4.0 及更早的原生验收仍独立待补，0.6.0 真实桌面验收待用户完成。
 
 ## 当前任务
 
-0.6.0 发布（进行中）：提交 `变更：发布 MarkFolio 0.6.0` → 推送 main 与 `v0.6.0` → 上传 GitHub Release 资产并核验 → 收尾更新 HANDOFF/ROADMAP 发布记录。
+无进行中任务。0.6.0 已发布并推送，等待用户桌面验收；发现问题时再开新任务。
 
 ## 待验收
 
@@ -22,8 +22,8 @@
 
 ## 下一步
 
-1. 完成 0.6.0 提交、标签、推送与 GitHub Release 上传，并核验资产名与大小。
-2. 用户验收 0.6.0；发现问题时新开任务并更新 ROADMAP/CHANGELOG。
+1. 用户验收 0.6.0；发现问题时在 HANDOFF 新开任务并更新 ROADMAP/CHANGELOG。
+2. 通过后按需规划 0.6.1 / 0.7.0。
 3. 不自动重启被用户关闭的应用；真实桌面/DPI/外部互通未测项不得写成已验证。
 
 ## 进行中（旧任务）
