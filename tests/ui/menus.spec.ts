@@ -50,13 +50,11 @@ test("中间栏与文档标题区保持紧凑", async ({ page }) => {
       navigation: height(".document-navigation"),
       title: height(".document-title"),
       listHeading: height(".list-heading"),
-      paneLabel: height(".pane-label"),
     };
   });
   expect(heights.navigation).toBeLessThanOrEqual(36);
   expect(heights.title).toBeLessThanOrEqual(80);
   expect(heights.listHeading).toBeLessThanOrEqual(60);
-  expect(heights.paneLabel).toBeLessThanOrEqual(20);
 });
 
 async function addFolder(page: import("@playwright/test").Page) {

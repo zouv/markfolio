@@ -385,7 +385,7 @@ export default function SettingsContent({
           <p>{t("以本地 Markdown 文件为中心的文档工作台。")}</p>
           <p className="muted">{t("工作目录页签 · 实际文件结构 · 插件扩展")}</p>
           <p className="muted">
-            {t("界面交互参考 Joplin，文件与插件概念参考 Obsidian。独立实现，未捆绑两者应用源码。")}</p>
+            {t("文件与插件概念参考 Obsidian。独立实现，未捆绑第三方应用源码。")}</p>
         </>
       )}
     </>

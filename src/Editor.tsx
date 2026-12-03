@@ -87,7 +87,7 @@ function theme(settings: Settings): Extension {
           lineHeight: String(settings.lineHeight),
           overflow: "auto",
         },
-        ".cm-content": { padding: "24px 0 80px", minHeight: "100%" },
+        ".cm-content": { padding: "0 0 80px", minHeight: "100%" },
         // 水平内边距放在行上而不是内容上：CodeMirror 的整行选区从 content 左边界 + 行内边距
         // 开始绘制，放在 content 上会让选区背景比正文多出左侧 18px。
         ".cm-line": { padding: "0 20px 0 24px" },
@@ -151,6 +151,19 @@ function createEditorState(
       configuration.of(theme(settings)),
       extensionConfiguration.of(extensionsFor(workspace)),
       EditorView.domEventHandlers({
+        contextmenu(event, view) {
+          // WebView2 的原生菜单会遮住编辑器；统一交给 App 渲染自定义右键菜单。
+          event.preventDefault();
+          const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+          // 右键落在选区外时，像桌面编辑器一样把光标移到点击位置；落在选区内则保留选区。
+          if (pos !== null && !view.state.selection.ranges.some((range) => pos >= range.from && pos <= range.to))
+            view.dispatch({ selection: { anchor: pos } });
+          view.focus();
+          window.dispatchEvent(new CustomEvent("markfolio-editor-menu", {
+            detail: { workspace, path: buffer.path, x: event.clientX, y: event.clientY },
+          }));
+          return true;
+        },
         mousedown(event, view) {
           if (event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false;
           const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -378,18 +391,138 @@ function toggleCodeBlock(state: EditorState) {
   const changeSet = state.changes(changes);
   return { changes, selection: state.selection.map(changeSet, 1) };
 }
+function toggleHeading(state: EditorState, level: number) {
+  const { from, to } = state.selection.main;
+  const doc = state.doc;
+  const start = doc.lineAt(from).number;
+  const end = doc.lineAt(to).number;
+  const prefix = `${"#".repeat(level)} `;
+  const headingPattern = /^(#{1,6})\s+/;
+  // 选区内每一行都已是同一级标题时再点一次取消；否则统一改成目标级别。
+  let sameLevel = true;
+  for (let number = start; number <= end; number++) {
+    const indent = /^[ \t]*/.exec(doc.line(number).text)![0];
+    const match = headingPattern.exec(doc.line(number).text.slice(indent.length));
+    if (!match || match[1].length !== level) sameLevel = false;
+  }
+  const changes: { from: number; to?: number; insert: string }[] = [];
+  for (let number = start; number <= end; number++) {
+    const line = doc.line(number);
+    const indent = /^[ \t]*/.exec(line.text)![0];
+    const match = headingPattern.exec(line.text.slice(indent.length));
+    if (sameLevel && match)
+      changes.push({ from: line.from + indent.length, to: line.from + indent.length + match[0].length, insert: "" });
+    else if (match)
+      changes.push({ from: line.from + indent.length, to: line.from + indent.length + match[0].length, insert: prefix });
+    else changes.push({ from: line.from + indent.length, insert: prefix });
+  }
+  const changeSet = state.changes(changes);
+  return { changes, selection: state.selection.map(changeSet, 1) };
+}
+
+/** 把选区包成围栏代码块；没有选区时插入占位正文。 */
+function fenceBlock(state: EditorState, language: string, placeholder: string) {
+  const { from, to } = state.selection.main;
+  const doc = state.doc;
+  const body = doc.sliceString(from, to) || placeholder;
+  const before = from === 0 || doc.sliceString(from - 1, from) === "\n" ? "" : "\n";
+  const after = to === doc.length || doc.sliceString(to, to + 1) === "\n" ? "" : "\n";
+  const open = `\`\`\`${language}\n`;
+  const insert = `${before}${open}${body}\n\`\`\`${after}`;
+  const bodyStart = from + before.length + open.length;
+  return { changes: { from, to, insert }, selection: { anchor: bodyStart, head: bodyStart + body.length } };
+}
+
+function insertFootnote(state: EditorState) {
+  const doc = state.doc;
+  const used = new Set([...doc.toString().matchAll(/\[\^(\d+)\]/g)].map((match) => Number(match[1])));
+  let number = 1;
+  while (used.has(number)) number++;
+  const label = `[^${number}]`;
+  const definition = `\n\n${label}: ${t("脚注内容")}`;
+  const { from, to } = state.selection.main;
+  if (from === doc.length && to === doc.length) {
+    const insert = label + definition;
+    return { changes: { from, to, insert }, selection: { anchor: from + label.length } };
+  }
+  return {
+    changes: [
+      { from, to, insert: label },
+      { from: doc.length, to: doc.length, insert: definition },
+    ],
+    selection: { anchor: from + label.length },
+  };
+}
+
 function formatChange(state: EditorState, name: string) {
   switch (name) {
     case "bold": return toggleInline(state, "**", t("加粗文本"));
     case "italic": return toggleInline(state, "*", t("斜体文本"));
+    case "strikethrough": return toggleInline(state, "~~", t("删除文本"));
+    case "ins": return toggleInline(state, "++", t("下划线文本"));
+    case "mark": return toggleInline(state, "==", t("高亮文本"));
+    case "sup": return toggleInline(state, "^^", t("上标文本"));
+    case "sub": return toggleInline(state, "~", t("下标文本"));
     case "code": return toggleInline(state, "`", t("代码"));
-    case "heading": return toggleLinePrefix(state, "## ", /^#{1,6}\s+/);
+    case "mathInline": return toggleInline(state, "$", t("公式"));
+    case "heading": return toggleHeading(state, 2);
+    case "heading1": return toggleHeading(state, 1);
+    case "heading2": return toggleHeading(state, 2);
+    case "heading3": return toggleHeading(state, 3);
+    case "heading4": return toggleHeading(state, 4);
+    case "heading5": return toggleHeading(state, 5);
+    case "heading6": return toggleHeading(state, 6);
     case "bullet": return toggleLinePrefix(state, "- ", /^(?![-+*]\s+\[[ xX]\]\s+)[-+*]\s+/, [/^[-+*]\s+\[[ xX]\]\s+/, /^\d+[.)]\s+/]);
     case "numbered": return toggleLinePrefix(state, "1. ", /^\d+[.)]\s+/, [/^[-+*]\s+\[[ xX]\]\s+/, /^[-+*]\s+/]);
     case "task": return toggleLinePrefix(state, "- [ ] ", /^[-+*]\s+\[[ xX]\]\s+/, [/^[-+*]\s+/, /^\d+[.)]\s+/]);
     case "quote": return toggleLinePrefix(state, "> ", /^>\s?/);
     case "link": return toggleLink(state);
+    case "image": {
+      const { from, to } = state.selection.main;
+      const alt = state.sliceDoc(from, to) || t("图片描述");
+      const insert = `![${alt}](${t("图片路径")})`;
+      return { changes: { from, to, insert }, selection: { anchor: from + 2, head: from + 2 + alt.length } };
+    }
+    case "wikiLink": {
+      const { from, to } = state.selection.main;
+      const label = state.sliceDoc(from, to) || t("笔记名称");
+      const insert = `[[${label}]]`;
+      return { changes: { from, to, insert }, selection: { anchor: from + 2, head: from + 2 + label.length } };
+    }
+    case "footnote": return insertFootnote(state);
+    case "abbr": {
+      const { from, to } = state.selection.main;
+      const insert = `\n*[${t("缩写")}]: ${t("全称")}\n`;
+      return { changes: { from, to, insert }, selection: { anchor: from + insert.length } };
+    }
+    case "deflist": {
+      const { from, to } = state.selection.main;
+      const insert = `\n${t("术语")}\n: ${t("定义")}\n`;
+      return { changes: { from, to, insert }, selection: { anchor: from + insert.length } };
+    }
     case "codeBlock": return toggleCodeBlock(state);
+    case "mermaid": return fenceBlock(state, "mermaid", "graph TD\n  A --> B");
+    case "abc": return fenceBlock(state, "abc", "X:1\nT:示例\nK:C\nC D E F|");
+    case "fountain": return fenceBlock(state, "fountain", "Title: 示例\n\nINT. 房间 - 白天\n\n角色\n台词。");
+    case "mathBlock": {
+      const { from, to } = state.selection.main;
+      const doc = state.doc;
+      const body = doc.sliceString(from, to) || t("公式");
+      const before = from === 0 || doc.sliceString(from - 1, from) === "\n" ? "" : "\n";
+      const after = to === doc.length || doc.sliceString(to, to + 1) === "\n" ? "" : "\n";
+      const insert = `${before}$$\n${body}\n$$${after}`;
+      const bodyStart = from + before.length + 3;
+      return { changes: { from, to, insert }, selection: { anchor: bodyStart, head: bodyStart + body.length } };
+    }
+    case "tocMarker": {
+      const { from, to } = state.selection.main;
+      return { changes: { from, to, insert: "[toc]" }, selection: { anchor: from + 5, head: from + 5 } };
+    }
+    case "frontmatter": {
+      if (/^---\r?\n/.test(state.doc.toString())) return null;
+      const insert = "---\ntitle: \n---\n\n";
+      return { changes: { from: 0, to: 0, insert }, selection: { anchor: insert.length } };
+    }
     case "rule": {
       const { from, to } = state.selection.main, insert = "\n---\n";
       return { changes: { from, to, insert }, selection: { anchor: from + insert.length, head: from + insert.length } };
@@ -533,6 +666,37 @@ export const editorActions = {
     return (
       state?.sliceDoc(state.selection.main.from, state.selection.main.to) ?? ""
     );
+  },
+  readOnly(workspace: string): boolean {
+    const session = useApp.getState().sessions[workspace];
+    if (!session?.file) return false;
+    const state = views.get(key(workspace, session.file))?.state ?? states.get(key(workspace, session.file));
+    return !!state?.readOnly;
+  },
+  copy(workspace: string) {
+    const text = this.select(workspace);
+    if (!text) return false;
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => useApp.getState().setNotice(t("已复制所选内容")))
+      .catch((error) => useApp.getState().setNotice(displayError(error)));
+    return true;
+  },
+  cut(workspace: string) {
+    const session = useApp.getState().sessions[workspace];
+    const path = session?.file;
+    const state = path && (views.get(key(workspace, path))?.state ?? states.get(key(workspace, path)));
+    if (!path || !state || state.readOnly || state.selection.main.empty) return false;
+    const { from, to } = state.selection.main;
+    const text = state.sliceDoc(from, to);
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        this.change(workspace, path, from, to, "");
+        useApp.getState().setNotice(t("已剪切所选内容"));
+      })
+      .catch((error) => useApp.getState().setNotice(displayError(error)));
+    return true;
   },
   focus(workspace: string) {
     const session = useApp.getState().sessions[workspace];

@@ -53,6 +53,7 @@ import {
   type Settings,
 } from "./types";
 import Editor, { editorActions } from "./Editor";
+import EditorContextMenu from "./components/EditorContextMenu";
 import { PluginButtons, PluginDialogs } from "./components/PluginContributions";
 import { checkReminders } from "./reminders";
 import ToolWindow, { type ToolTarget } from "./components/ToolWindow";
@@ -107,7 +108,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [showPanels, setShowPanels] = useState(false);
-  const [listMenu, setListMenu] = useState<{ x: number; y: number }>();
+  const [editorMenu, setEditorMenu] = useState<{ workspace: string; x: number; y: number }>();
   const [externalLink, setExternalLink] = useState<{ host: string; href: string }>();
   const menuQueue = useRef(Promise.resolve());
   const searchRef = useRef<HTMLInputElement>(null);
@@ -243,6 +244,12 @@ export default function App() {
       setExternalLink((event as CustomEvent<{ host: string; href: string }>).detail);
     window.addEventListener("markfolio-external-link", open);
     return () => window.removeEventListener("markfolio-external-link", open);
+  }, []);
+  useEffect(() => {
+    const open = (event: Event) =>
+      setEditorMenu((event as CustomEvent<{ workspace: string; x: number; y: number }>).detail);
+    window.addEventListener("markfolio-editor-menu", open);
+    return () => window.removeEventListener("markfolio-editor-menu", open);
   }, []);
   const allowExternalLink = async () => {
     if (!externalLink) return;
@@ -451,7 +458,7 @@ export default function App() {
         const about = dialog?.type === "about";
         setDialog(undefined);
         setQuick(undefined);
-        setListMenu(undefined);
+        setEditorMenu(undefined);
         setExternalLink(undefined);
         if (about) requestAnimationFrame(() => document.querySelector<HTMLElement>(".app-menu-trigger")?.focus());
         return;
@@ -1134,7 +1141,6 @@ export default function App() {
                   <div className="editing-panes">
                     {settings.mode !== "preview" && (
                       <div className="editor-pane">
-                        <div className="pane-label">{t("编辑器")}</div>
                         <Editor
                           workspace={state.active}
                           buffer={buffer}
@@ -1145,7 +1151,6 @@ export default function App() {
                     )}
                     {
                       <div className="preview-pane">
-                        <div className="pane-label">{t("预览")}</div>
                         <Preview
                           workspace={state.active}
                           path={buffer.path}
@@ -1211,37 +1216,14 @@ export default function App() {
           </button>
         </div>
       )}
-      {listMenu && (
-        <>
-          <div
-            className="context-backdrop"
-            onClick={() => setListMenu(undefined)}
-          />
-          <div
-            className="context-menu"
-            style={{ left: listMenu.x, top: listMenu.y }}
-            role="menu"
-          >
-            {[
-              ["file.duplicate", t("复制笔记")],
-              ["file.move", t("移动到…")],
-              ["file.delete", t("移入回收站")],
-              ["files.selectAll", t("全选文件")],
-            ].map(([id, label]) => (
-              <button
-                role="menuitem"
-                key={id}
-                disabled={session?.mutating}
-                onClick={() => {
-                  setListMenu(undefined);
-                  run(id);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </>
+      {editorMenu && (
+        <EditorContextMenu
+          workspace={editorMenu.workspace}
+          x={editorMenu.x}
+          y={editorMenu.y}
+          close={() => setEditorMenu(undefined)}
+          run={run}
+        />
       )}
       {quick && session && <div className="modal-backdrop"><section className="modal palette-modal quick-open-modal" role="dialog" aria-modal="true" aria-label={quick==="link"?t("选择笔记链接"):t("快速搜索")}><button className="modal-close" onClick={()=>setQuick(undefined)}><X size={18}/></button><QuickOpen workspace={state.active} insertLink={quick==="link"} close={()=>setQuick(undefined)} /></section></div>}
       {externalLink && (

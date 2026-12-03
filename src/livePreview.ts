@@ -1,7 +1,6 @@
 import { t } from "./i18n";
 import DOMPurify from "dompurify";
 import katex from "katex";
-import hljs from "highlight.js";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
@@ -295,37 +294,6 @@ class RuleWidget extends RevealWidget {
   }
 }
 
-class CodeBlockWidget extends RevealWidget {
-  constructor(
-    private code: string,
-    private language: string,
-    private indented: boolean,
-    from: number,
-    to: number,
-  ) {
-    super(from, to);
-  }
-  eq(other: CodeBlockWidget) {
-    return (
-      other.code === this.code &&
-      other.language === this.language &&
-      other.indented === this.indented &&
-      other.from === this.from &&
-      other.to === this.to
-    );
-  }
-  toDOM(view: EditorView) {
-    const pre = document.createElement("pre");
-    pre.className = "cm-live-codeblock";
-    const code = document.createElement("code");
-    if (this.language && hljs.getLanguage(this.language)) code.innerHTML = hljs.highlight(this.code, { language: this.language }).value;
-    else code.textContent = this.code;
-    pre.append(code);
-    this.click(view, pre);
-    return pre;
-  }
-}
-
 class TableWidget extends RevealWidget {
   constructor(
     private source: string,
@@ -535,6 +503,7 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions, math:
           case "EmphasisMark":
           case "StrikethroughMark":
           case "CodeMark":
+          case "CodeInfo":
           case "SetextHeadingMark":
           case "Escape":
           case "LinkTitle":
@@ -603,25 +572,22 @@ function buildDecorations(state: EditorState, options: LivePreviewOptions, math:
           }
           case "FencedCode":
           case "CodeBlock": {
+            // 代码块按真实源码行渲染，只隐藏围栏标记：行号会随普通行显示，选中内外高度一致，
+            // 不会像块级 widget 那样在进入源码时把下方内容（含行号）整体推移。
             if (blockReveal) {
               styleLines(node.from, node.to, "cm-live-codeblock-source");
               revealedBlocks.push({ from: node.from, to: node.to });
               break;
             }
-            const raw = doc.sliceString(node.from, node.to);
-            const lines = raw.split("\n");
-            const indented = name === "CodeBlock";
-            const first = lines[0];
-            const language = indented ? "" : /^`{3,}\s*(\S*)/.exec(first)?.[1] ?? "";
-            const fenceIndent = /^[ \t]*/.exec(first)?.[0] ?? "";
-            const code = indented
-              ? raw.replace(/^ {4}/gm, "")
-              : lines.slice(1, lines.length - 1).map((line) => (line.startsWith(fenceIndent) ? line.slice(fenceIndent.length) : line)).join("\n");
-            ranges.push(
-              Decoration.replace({ widget: new CodeBlockWidget(code, language, indented, node.from, node.to), block: true }).range(node.from, node.to),
-            );
-            atomic.push(Decoration.replace({}).range(node.from, node.to));
-            return false;
+            const firstLine = doc.lineAt(node.from).number;
+            const lastLine = doc.lineAt(Math.max(node.from, node.to - 1)).number;
+            for (let number = firstLine; number <= lastLine; number++) {
+              const classes = ["cm-live-codeblock-line"];
+              if (number === firstLine) classes.push("cm-live-codeblock-first");
+              if (number === lastLine) classes.push("cm-live-codeblock-last");
+              ranges.push(Decoration.line({ class: classes.join(" ") }).range(doc.line(number).from));
+            }
+            break;
           }
           case "Table": {
             const range = tableRange(state, node.from, node.to);

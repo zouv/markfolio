@@ -1159,15 +1159,6 @@ p {
 .preview-pane {
   border-left: 1px solid var(--border);
 }
-.pane-label {
-  height: 18px;
-  padding: 4px 16px 0;
-  font-size: 8px;
-  font-weight: 500;
-  letter-spacing: 1px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
 .editor-host {
   flex: 1;
   min-height: 0;
@@ -1968,6 +1959,38 @@ kbd {
 .context-menu button:hover {
   background: var(--hover);
 }
+.editor-context-menu {
+  width: 248px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.context-menu-group {
+  display: flex;
+  flex-direction: column;
+}
+.context-menu-label {
+  padding: 6px 11px 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.context-menu-shortcut {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.context-menu button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.context-menu button:disabled:hover {
+  background: transparent;
+}
 .directory-picker {
   display: flex;
   flex-direction: column;
@@ -2269,8 +2292,17 @@ kbd {
 .cm-live-quote.cm-live-selected { background-image: none; }
 /* 活动行改用整行色块；有实际选区时让位给选区色，避免盖住多行框选。 */
 .cm-editor .cm-line.cm-activeLine.cm-live-selected { background: transparent; }
-.cm-live-codeblock { margin: 0; padding: 12px 14px; background: var(--background); border: 1px solid var(--border); border-radius: 5px; overflow-x: auto; }
-.cm-live-codeblock code { font-family: Consolas, "Microsoft YaHei", monospace; font-size: 13px; }
+.cm-live-codeblock-line {
+  /* 代码块按真实源码行渲染：背景只铺正文列，行号继续由 gutter 显示；
+     不使用块级 widget，进入源码时行数/高度不变，下方行号不会整体位移。 */
+  background: var(--background);
+  background-clip: content-box;
+  font-family: Consolas, "Microsoft YaHei", monospace;
+}
+.cm-editor .cm-line.cm-live-codeblock-line { border-radius: 0; }
+.cm-editor .cm-line.cm-live-codeblock-first { border-radius: 5px 5px 0 0; }
+.cm-editor .cm-line.cm-live-codeblock-last { border-radius: 0 0 5px 5px; }
+.cm-editor .cm-line.cm-live-codeblock-first.cm-live-codeblock-last { border-radius: 5px; }
 .cm-live-table { padding: 4px 0; overflow-x: auto; }
 .cm-live-table table { border-collapse: collapse; font-size: .95em; }
 .cm-live-table th,
@@ -2292,7 +2324,6 @@ kbd {
 }
 .cm-live-image-source { background: var(--hover); border-radius: 3px; }
 /* 行内边距承担正文左右留白；块级 widget 不在 .cm-line 内，需要自己对齐正文列。 */
-.cm-live-codeblock,
 .cm-live-table,
 .cm-live-frontmatter,
 .cm-live-html,

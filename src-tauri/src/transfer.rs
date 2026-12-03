@@ -172,7 +172,7 @@ fn archives(source: &Path) -> Result<Vec<(String, Vec<u8>)>> {
     }
     Ok(result)
 }
-fn joplin(source: &Path, format: &str) -> Result<ImportPreview> {
+fn jex_raw(source: &Path, format: &str) -> Result<ImportPreview> {
     let entries = archives(source)?;
     let mut records = HashMap::new();
     let mut resources = HashMap::new();
@@ -270,7 +270,7 @@ fn joplin(source: &Path, format: &str) -> Result<ImportPreview> {
             binary: true,
         });
     }
-    let links = regex::Regex::new(r":/([a-fA-F0-9]{32})").expect("static joplin link pattern");
+    let links = regex::Regex::new(r":/([a-fA-F0-9]{32})").expect("static JEX link pattern");
     for (id, (title, body, m)) in &records {
         let Some(path) = paths.get(id) else {
             continue;
@@ -509,7 +509,7 @@ pub fn preview(source: &Path, format: &str) -> Result<ImportPreview> {
         return onenote_native(source);
     }
     match format {
-        "jex" | "raw" => joplin(source, format),
+        "jex" | "raw" => jex_raw(source, format),
         "enex" => enex(source),
         "html" | "onenote" => {
             let entries = if source.is_dir()

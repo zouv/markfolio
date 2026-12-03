@@ -170,21 +170,16 @@ test("Markdown 标记与代码高亮在浅色/暗色主题下保持可读", asyn
     expect(contrast(token.color, token.background)).toBeGreaterThanOrEqual(4.5);
 
     await select(page, original.length);
-    const code = await page.locator(".cm-live-codeblock").evaluate((element) => {
-      const read = (selector: string) => {
-        const node = element.querySelector(selector);
-        return node ? getComputedStyle(node).color : null;
-      };
-      return {
-        background: getComputedStyle(element).backgroundColor,
-        keyword: read(".hljs-keyword"),
-        string: read(".hljs-string"),
-        comment: read(".hljs-comment"),
-      };
+    const code = await page.evaluate(() => {
+      const lines = [...document.querySelectorAll<HTMLElement>(".cm-live-codeblock-line")];
+      const background = lines.length ? getComputedStyle(lines[0]).backgroundColor : "";
+      const tokens = lines.flatMap((line) => [...line.querySelectorAll<HTMLElement>("span")])
+        .map((span) => ({ text: span.textContent ?? "", color: getComputedStyle(span).color }))
+        .filter((token) => token.text.trim());
+      return { background, tokens };
     });
-    for (const key of ["keyword", "string", "comment"] as const) {
-      if (code[key]) expect(contrast(code[key]!, code.background)).toBeGreaterThanOrEqual(4.5);
-    }
+    expect(code.tokens.some((token) => token.text.includes("const"))).toBe(true);
+    for (const token of code.tokens) expect(contrast(token.color, code.background)).toBeGreaterThanOrEqual(4.5);
   }
 });
 
@@ -235,9 +230,9 @@ test("复杂块渲染为只读，点击进入源码编辑", async ({ page }) => 
 
   const code = "```js\nconst x = 1;\n```\n\n末尾。\n";
   await setEditor(page, code, "rich");
-  await expect(page.locator(".cm-live-codeblock")).toHaveCount(1);
-  await page.locator(".cm-live-codeblock").click();
-  await expect(page.locator(".cm-live-codeblock")).toHaveCount(0);
+  await expect(page.locator(".cm-live-codeblock-line")).toHaveCount(3);
+  await page.locator(".cm-live-codeblock-line").filter({ hasText: "const x" }).click();
+  await expect(page.locator(".cm-live-codeblock-line")).toHaveCount(0);
   await expect(page.locator(".cm-live-codeblock-source")).toHaveCount(3);
 
   const math = "$$\nx^2\n$$\n\n末尾。\n";
@@ -289,7 +284,7 @@ test("表格后没有空行时，后续段落保持可编辑且行点击不串�
 test("代码块与分隔线后的行号与正文对齐，点击标题行不会串到下一行", async ({ page }) => {
   const original = "```js\nconst x = 1;\n```\n\n---\n\n## 设置\n\n段落。\n";
   await setEditor(page, original, "markdown");
-  await expect(page.locator(".cm-live-codeblock")).toHaveCount(1);
+  await expect(page.locator(".cm-live-codeblock-line")).toHaveCount(3);
   await expect(page.locator(".cm-live-rule")).toHaveCount(1);
   const heading = page.locator(".cm-line").filter({ hasText: "设置" });
   const gutter = page.locator(".cm-lineNumbers .cm-gutterElement").filter({ hasText: /^7$/ });
@@ -301,6 +296,27 @@ test("代码块与分隔线后的行号与正文对齐，点击标题行不会�
   await page.mouse.click(headingBox!.x + headingBox!.width - 40, headingBox!.y + headingBox!.height / 2);
   await page.keyboard.type("X");
   expect(await source(page)).toBe(original.replace("## 设置", "## 设置X"));
+});
+
+test("代码块渲染时保留行号，进入源码不推移下方行号", async ({ page }) => {
+  const original = "前言。\n\n```js\nconst x = 1;\n```\n\n后文。\n";
+  await setEditor(page, original, "markdown");
+  await expect(page.locator(".cm-live-codeblock-line")).toHaveCount(3);
+  const gutter = (number: number) => page.locator(".cm-lineNumbers .cm-gutterElement").filter({ hasText: new RegExp(`^${number}$`) });
+  for (const number of [3, 4, 5]) await expect(gutter(number)).toHaveCount(1);
+  const before = await gutter(7).boundingBox();
+  await page.locator(".cm-live-codeblock-line").filter({ hasText: "const x" }).click();
+  await expect(page.locator(".cm-live-codeblock-source")).toHaveCount(3);
+  const after = await gutter(7).boundingBox();
+  expect(before).not.toBeNull();
+  expect(after).not.toBeNull();
+  expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(1);
+});
+
+test("编辑区顶部不显示标签与多余留白", async ({ page }) => {
+  await expect(page.locator(".pane-label")).toHaveCount(0);
+  const paddingTop = await page.locator(".cm-content").evaluate((element) => getComputedStyle(element).paddingTop);
+  expect(paddingTop).toBe("0px");
 });
 
 test("HTML 粘贴转换为 Markdown，脚本与事件处理器被移除", async ({ page }) => {
@@ -403,4 +419,71 @@ test("文档排序选择按工作目录隔离并在切回页签时恢复", async
   await page.locator(".sort-trigger").click();
   await page.getByRole("menuitemradio", { name: "大小", exact: true }).click();
   await page.getByRole("tab", { name: /我的笔记/ }).click(); await expect(page.locator(".sort-trigger")).toContainText("修改时间");
+});
+
+test("编辑区右键菜单覆盖剪贴板、行操作与全部 Markdown 语法", async ({ page }) => {
+  await setEditor(page, "普通段落。\n", "markdown", "editor");
+  await page.locator(".cm-line").filter({ hasText: "普通段落" }).click({ button: "right" });
+  const menu = page.locator(".editor-context-menu");
+  await expect(menu).toBeVisible();
+  const labels = [
+    "撤销", "重做", "剪切", "复制内容", "粘贴", "粘贴并转换为 Markdown", "全选", "查找 / 替换",
+    "加粗", "斜体", "删除线", "下划线", "高亮", "上标", "下标", "行内代码", "链接", "图片", "Wiki 链接", "脚注", "缩写",
+    "标题 1", "标题 2", "标题 3", "标题 4", "标题 5", "标题 6", "引用", "无序列表", "有序列表", "待办", "代码块",
+    "行内数学公式", "块级数学公式", "Mermaid 图表", "ABC 乐谱", "Fountain 剧本", "表格", "分隔线", "定义列表", "自动目录 [toc]", "插入目录", "Front Matter",
+    "上移行", "下移行", "向下复制行", "删除行", "增加缩进", "减少缩进", "升序排列", "降序排列", "切换注释", "选择当前行",
+    "添加表格行", "删除表格行", "添加表格列", "删除表格列", "插入日期和时间", "附件", "选择笔记链接",
+  ];
+  for (const label of labels) await expect(menu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+});
+
+test("编辑区右键菜单写入 Markdown 标记并保留选区", async ({ page }) => {
+  const original = "普通段落。\n";
+  await setEditor(page, original, "markdown", "editor");
+  const from = original.indexOf("段落");
+  await select(page, from, from + 2);
+  const selection = page.locator(".cm-selectionBackground").first();
+  const box = await selection.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2, { button: "right" });
+  const menu = page.locator(".editor-context-menu");
+  await menu.getByRole("menuitem", { name: "加粗", exact: true }).click();
+  expect(await source(page)).toBe("普通**段落**。\n");
+
+  await select(page, 0);
+  await page.locator(".cm-line").filter({ hasText: "普通" }).click({ button: "right" });
+  await page.locator(".editor-context-menu").getByRole("menuitem", { name: "标题 3", exact: true }).click();
+  expect(await source(page)).toBe("### 普通**段落**。\n");
+
+  await page.locator(".cm-line").filter({ hasText: "普通" }).click({ button: "right" });
+  await page.locator(".editor-context-menu").getByRole("menuitem", { name: "行内数学公式", exact: true }).click();
+  expect(await source(page)).toContain("$公式$");
+
+  await page.locator(".cm-line").filter({ hasText: "普通" }).click({ button: "right" });
+  await page.locator(".editor-context-menu").getByRole("menuitem", { name: "块级数学公式", exact: true }).click();
+  expect(await source(page)).toContain("$$\n公式\n$$");
+
+  await page.locator(".cm-line").filter({ hasText: "普通" }).click({ button: "right" });
+  await page.locator(".editor-context-menu").getByRole("menuitem", { name: "表格", exact: true }).click();
+  expect(await source(page)).toContain("| A | B |");
+
+  await page.locator(".cm-line").filter({ hasText: "普通" }).click({ button: "right" });
+  await page.locator(".editor-context-menu").getByRole("menuitem", { name: "Mermaid 图表", exact: true }).click();
+  expect(await source(page)).toContain("```mermaid\ngraph TD");
+});
+
+test("编辑区右键落在选区外时移动光标，不破坏选区外内容", async ({ page }) => {
+  const original = "第一行文字\n第二行文字\n";
+  await setEditor(page, original, "markdown", "editor");
+  await select(page, 0, 5);
+  const second = page.locator(".cm-line").filter({ hasText: "第二行" });
+  await second.click({ button: "right" });
+  await page.locator(".editor-context-menu").getByRole("menuitem", { name: "删除线", exact: true }).click();
+  const text = await source(page);
+  const [firstLine, secondLine] = text.split("\n");
+  expect(firstLine).toBe("第一行文字");
+  expect(secondLine).toContain("第二行");
+  expect(secondLine).toContain("~~删除文本~~");
 });

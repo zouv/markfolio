@@ -9,7 +9,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 任务 | 必读 | 可忽略 | 入口 |
 |---|---|---|---|
 | 主布局、标题栏、页签、文件操作 | src/App.tsx、src/components/TitleBar.tsx、FileTabs.tsx、src/commands.ts | 打包 | §2.1 |
-| 编辑、保存、会话 | src/Editor.tsx、src/store.ts、src/types.ts | 插件安装 | §2.1、§3 |
+| 编辑、保存、会话 | src/Editor.tsx、src/components/EditorContextMenu.tsx、src/store.ts、src/types.ts | 插件安装 | §2.1、§3 |
 | 快速搜索、文件页签 | src/components/NoteManagement.tsx、FileTabs.tsx、src/store.ts | 打包 | §2.1、§3 |
 | Markdown 预览与链接 | src/Preview.tsx、src/markdown.ts | 打包 | §2.1 |
 | 文件、搜索、监听、IPC | library/files/index/links/crypto.rs、commands.rs、src/api.ts、tests/ | CSS | §2.2、§4 |
@@ -34,7 +34,8 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | src/fileOperations.ts、settings.ts | 批量文件操作与变更摘要、设置草稿差量合并和搜索目录 |
 | src/components/ | 文件树、设置、冲突比较、按钮及插件面板 |
 | src/store.ts、types.ts | 工作区独立会话、文档缓冲、保存队列、类型与相对路径 |
-| src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰、主题化语法高亮（`syntaxColors`）、编辑器命令与设置重配；Ctrl/Cmd+点击链接经 linkActions.ts 打开 |
+| src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰（代码块按真实源码行渲染、仅隐藏围栏标记）、主题化语法高亮（`syntaxColors`）、编辑器命令与设置重配；Ctrl/Cmd+点击链接经 linkActions.ts 打开；右键派发 `markfolio-editor-menu` 自定义事件 |
+| src/components/EditorContextMenu.tsx | 编辑区右键菜单：剪切/复制/粘贴、撤销/重做、查找、行与表格操作，以及全部受支持 Markdown 语法（标题、强调、上下标、脚注、定义列表、表格、公式、Mermaid、ABC/Fountain、Wiki 链接等）的插入与切换 |
 | src/linkActions.ts | 编辑区链接打开：相对笔记/附件/媒体与 HTTPS 外链，复用 externalLinkHosts 允许规则 |
 | src/markdown.ts、Preview.tsx | Markdown 解析、标题锚点、任务切换、附件与图表渲染 |
 | src/api.ts | 所有 IPC 的唯一 TypeScript 封装 |
@@ -66,6 +67,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 文档列表右键 | DocumentList：标题与篇数同行、排序/反转/摘要详情为统一按钮组（自定义排序菜单）；空白区右键新建笔记或在资源管理器中打开；笔记菜单复用 NoteMenuItems；完整路径走 Rust `copy_entry_path` |
 | 文件树右键与目录展开 | FileTree：顶部显示工作区名+显示/隐藏第二栏与刷新/定位当前文档按钮，不再显示根目录行；笔记菜单复用 NoteMenuItems；目录菜单新建笔记/目录、复制路径、资源管理器打开；空白右键根目录新建；目录左键单击展开/收起 |
 | 编辑区链接打开 | Editor 的 domEventHandlers mousedown → linkTargetAt（Link/Autolink/URL）→ linkActions::openMarkdownLink；Ctrl/Cmd+点击生效，外链沿用 externalLinkHosts 确认规则 |
+| 编辑区右键菜单 | Editor 的 contextmenu 处理器阻止原生菜单并派发 `markfolio-editor-menu` → App 渲染 EditorContextMenu；菜单项经 editorActions.format/copy/cut 或 run(commandId) 执行，右键落在选区外时先折叠光标到点击位置 |
 | 移动目录选择 | App::submitEntry 的 move/batch-move 分支；DirectoryPicker 调 `list_directory` 按需加载文件夹；operateFiles(...,"move",目标目录) 统一更新缓冲/历史/树 |
 | 快速搜索 | NoteManagement::QuickOpen、App 的 nav.quickOpen；跨工作目录 catalog/树回退、实时过滤与高亮 |
 | 关于对话框 | AboutDialog；应用菜单 app.about 打开，closeAbout 恢复焦点；第三方资源入口打开独立 ToolWindow |
@@ -135,7 +137,7 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - scripts/package.mjs 在 Release/Debug 包中复制文档、插件示例、剪藏、第三方目录，并分别建立 unpack-manifest.json；安装器的 bundle.resources 带相同资源。
 - 运行时测试目录、日志及界面检查样本在被忽略的 .runtime；不捆绑真实用户文件。
 - 主窗口 `decorations=false`（笔记窗口同样自绘），TitleBar 负责拖动、最大化/还原、最小化、关闭与边缘缩放；capabilities 只额外开放这些窗口命令权限，以及启动显示/窗口状态恢复所需的 show、set-focus、set-size、set-position、maximize、set-background-color 与 webview 的 set-webview-background-color。原生菜单仍挂载但隐藏，且不注册加速键。
-- tests/ui 与 playwright.config.ts 使用独立无头 Chrome 检查合成 React 交互，结果在 .runtime/ui-results；覆盖标题栏、文件页签、Ctrl+P、关于对话框与既有编辑器/插件流程，不验证真实文件 IPC 或原生窗口拖动。
+- tests/ui 与 playwright.config.ts 使用独立无头 Chrome 检查合成 React 交互，结果在 .runtime/ui-results；覆盖标题栏、文件页签、Ctrl+P、关于对话框、编辑区右键菜单与既有编辑器/插件流程，不验证真实文件 IPC 或原生窗口拖动。
 
 ## 7. 长期约束与已知局限
 
@@ -144,16 +146,18 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - 历史导航和会话内撤销是编辑功能，不是持久文件历史；临时替换文件完成后不保留旧版本。
 - 后台结果必须绑定原工作区，禁止用当前全局目录决定写入位置。
 - CodeMirror 实例按工作区/文档缓存，编辑期间只同步内容，不逐键重建视图；实时预览的块级 widget 必须由 StateField 提供（ViewPlugin 不允许块装饰），装饰按文档/选择行变化重建，避免每个按键都全量重算。
+- 代码块不能整体替换成 block widget：块 widget 在行号 gutter 中没有行号，且 widget 高度与源码行数不一致，选中进入源码时会把下方内容（含行号）整体推移。代码块改为按真实源码行加行装饰并内联隐藏 `CodeMark`/`CodeInfo`，渲染/源码行数与高度一致；表格、公式、Front Matter、分隔线等没有逐行行号需求的块仍用 block widget。
 - Windows 打包目录提升遇到暂时文件占用时有有限重试，并通过 scripts/move-package.ps1 做范围校验后使用原生移动；失败保留待发布目录并回滚旧产物。
 - 打包收集安装器通过 package-lib::isInstallerForVersion 筛选当前完整版本，保留旧构建缓存但不将旧版安装器混入交付目录。
 - MSI 使用 zh-CN 构建，避免默认 en-US 1252 代码页无法保存中文文档文件名；NSIS 使用简体中文/英文。
 - 原生测试使用独立 tests/library.rs；build.rs 给测试链接 Tauri 的 Common Controls v6 资源，避免 Windows 的 TaskDialogIndirect 入口缺失。应用和库的自动空测试已关闭，真实文件测试仍全部执行。
 - 搜索重建持有服务锁，极大目录的首次扫描可能需要等待；索引/已保存缓冲可限量。隔离 CSP/实际权限及生命周期由界面和 Rust 验证；可信模式仍拥有同页面完整能力。
-- Markdown 与富文本共用 CodeMirror：Markdown 档只在活动行显示源码标记，其余行按语法树渲染；富文本档始终隐藏标记，工具栏按选区切换样式并直接写回 Markdown。表格、代码块、公式、图片在选区外渲染为只读块，点击/选中进入源码。Fountain 预览/导出共用 fountain-js。
-- GFM 表格后没有空行时，`@codemirror/lang-markdown` 会把后续普通段落并入 `Table` 节点；实时预览替换表格前必须按实际表格行裁剪范围（`tableRange`），否则会隐藏后续段落，且块高度把行点击映射串到表格。表格/代码等块 widget 的 `estimatedHeight` 应接近实际内容高度，避免后续行偏移。
-- CodeMirror 块级 widget 的高度映射按 border-box 测量，**不包含 margin**；不要给 `.cm-live-codeblock`、`.cm-live-rule`、`.cm-live-frontmatter` 等块 widget 加垂直 margin（用 padding、border 或背景代替），否则后续正文与行号会整体错位，点击标题行会串到下一行。
+- Markdown 与富文本共用 CodeMirror：Markdown 档只在活动行显示源码标记，其余行按语法树渲染；富文本档始终隐藏标记，工具栏按选区切换样式并直接写回 Markdown。表格、公式、图片在选区外渲染为只读块，代码块按真实源码行渲染并隐藏围栏标记，点击/选中进入源码。Fountain 预览/导出共用 fountain-js。
+- GFM 表格后没有空行时，`@codemirror/lang-markdown` 会把后续普通段落并入 `Table` 节点；实时预览替换表格前必须按实际表格行裁剪范围（`tableRange`），否则会隐藏后续段落，且块高度把行点击映射串到表格。表格等块 widget 的 `estimatedHeight` 应接近实际内容高度，避免后续行偏移。
+- CodeMirror 块级 widget 的高度映射按 border-box 测量，**不包含 margin**；不要给 `.cm-live-rule`、`.cm-live-frontmatter` 等块 widget 加垂直 margin（用 padding、border 或背景代替），否则后续正文与行号会整体错位，点击标题行会串到下一行。
 - 完整路径复制只能在 Rust 侧写剪贴板：网页只拿到相对路径；不要把工作目录 root 或绝对路径返回给 WebView。目录选择器只列文件夹，移动文件夹时禁用其自身及子目录，避免把目录移入自身。
 - 文档列表与文件树的笔记右键菜单复用 `NoteMenuItems`；新增/调整笔记菜单项只改共享组件，避免两栏菜单再次漂移。文件树目录左键同时切换当前目录与展开状态；空白区域右键菜单固定创建在根目录。
+- 编辑区右键菜单由 `Editor.tsx` 的 `contextmenu` 处理器派发 `markfolio-editor-menu`，不要在 App 里重复监听原生 DOM。右键落在选区外时先 `view.dispatch({selection:{anchor:pos}})` 折叠光标，落在选区内保留选区；菜单项通过 `editorActions.format/copy/cut` 或 `run(commandId)` 执行，新增 Markdown 语法时同时扩展 `formatChange` 与菜单分组。
 - 右键菜单不要用全屏 `context-backdrop` 拦截：遮罩会让第二次右键落空并弹出 WebView 原生菜单。用 `window` 的 `pointerdown`（捕获）+ Escape 关闭，并只忽略 `.context-menu` 内部点击；这样右键另一项会直接切换到新菜单。排序下拉同理不要依赖原生 `select`（WebView2 深色弹层不可控），用自定义菜单。
 - 活动行使用整行 `--active-line` 色块表达（不再画左侧竖线）；有实际选区（非光标）的行由 livePreview 加 `cm-live-selected`，CSS 在该类上把活动行背景与引用竖线让位给选区色，避免不透明行背景盖住框选。引用行不要加 padding/border，竖线用背景画，框选时隐藏。
 - 编辑类快捷键（`edit.*` / `format.*`）只在事件目标位于 `.cm-editor` 内时执行；否则快速搜索、文档列表或输入框里的 Ctrl+A 会被全局捕获处理器截走，误选整篇文档。
@@ -176,6 +180,6 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - 外部工具必须按 `ahk_class Tauri Window` 定位主窗口：进程还有 `Tao Thread Event Target` 等辅助窗口，向 Tao 辅助窗口投递 `WM_CLOSE` 会销毁事件循环消息目标，表现为自定义 IPC 仍正常、所有 `plugin:window|*` 都报 `failed to send message to the webview`。
 - 外部 `WinShow` 只改 Win32 状态，不同步 Tao 的 `VISIBLE` 缓存，后续 `hide/maximize` 可能因状态无变化而失效。`lib.rs` 在 `Focused(true)` 且窗口实际可见时仅调用 `window.show()` 同步缓存；实际已隐藏时跳过，避免延迟焦点事件撤销隐藏。不要额外 `webview.show()` 或 `webview.set_focus()`。
 - 文件页签栏放在 list+editor 的 workspace-main 内，默认位于第 2+3 栏顶部；layoutOrder 仍控制 list/editor 顺序，关闭页签前先保存，避免静默丢失未保存内容。
-- 独立实现，未复制 Joplin/Obsidian 核心；源码插件移植需按各许可证审查。
+- 独立实现，未复制 Obsidian 核心；源码插件移植需按各许可证审查。
 
 <!-- vibe-coding-starter 2026-11-11.1 · 文档体系版本标记 -->
