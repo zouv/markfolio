@@ -449,7 +449,9 @@ export function definitions(): PluginDefinition[] {
 export function synchronizePlugins(): void {
   const state = useApp.getState();
   const desired = new Set<string>();
-  for (const workspace of state.order)
+  // 只有活动工作区运行插件；非活动页签保持暖态，切回时再按需启动。
+  const workspaces = state.active ? [state.active] : [];
+  for (const workspace of workspaces)
     for (const definition of definitions()) {
       const enabled =
         state.settings.plugins[workspace]?.[definition.manifest.id]?.enabled ??

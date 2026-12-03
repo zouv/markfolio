@@ -280,7 +280,22 @@ export default function App() {
   }, [state.plugins]);
   useEffect(() => {
     synchronizePlugins();
-  }, [state.order, state.settings.plugins, state.settings.safeMode]);
+  }, [state.order, state.active, state.settings.plugins, state.settings.safeMode]);
+  const previousActive = useRef(state.active);
+  useEffect(() => {
+    const previous = previousActive.current;
+    previousActive.current = state.active;
+    if (previous && previous !== state.active) {
+      const keep = useApp.getState().sessions[previous]?.file ?? "";
+      editorActions.trim(previous, keep);
+    }
+  }, [state.active]);
+  const previousOrder = useRef(state.order);
+  useEffect(() => {
+    const removed = previousOrder.current.filter((id) => !state.order.includes(id));
+    previousOrder.current = state.order;
+    for (const id of removed) editorActions.clear(id);
+  }, [state.order]);
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
@@ -368,6 +383,8 @@ export default function App() {
     const cleanup: Dispose[] = [];
     const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const indexTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    const ACTIVE_INDEX_DELAY = 1800;
+    const WARM_INDEX_DELAY = 5 * 60 * 1000;
     let pluginRevision=0;
     let cancelled = false;
     const keep = (dispose: Dispose) => {
@@ -390,17 +407,36 @@ export default function App() {
     void listen<string>("workspace-changed", (event) => {
       const id = event.payload;
       void api.externalEditorSessions().then(receiveExternalSessions).catch(()=>{});
+      useApp.getState().markStale(id);
+      if (useApp.getState().active !== id) {
+        // 暖态工作区不刷新界面、不读文档；低频补一次索引，切回时再由 hydrate 立即补齐。
+        if (!indexTimers.has(id))
+          indexTimers.set(
+            id,
+            setTimeout(() => {
+              indexTimers.delete(id);
+              if (useApp.getState().active !== id)
+                void useApp.getState().reindex(id);
+            }, WARM_INDEX_DELAY),
+          );
+        return;
+      }
       clearTimeout(refreshTimers.get(id));
       clearTimeout(indexTimers.get(id));
       refreshTimers.set(
         id,
-        setTimeout(() => guard(() => useApp.getState().refresh(id)), 300),
+        setTimeout(() => {
+          refreshTimers.delete(id);
+          if (useApp.getState().active === id)
+            guard(() => useApp.getState().refresh(id));
+        }, 300),
       );
       indexTimers.set(
         id,
         setTimeout(() => {
+          indexTimers.delete(id);
           void useApp.getState().reindex(id);
-        }, 1800),
+        }, ACTIVE_INDEX_DELAY),
       );
     }).then(keep);
     void getCurrentWindow()

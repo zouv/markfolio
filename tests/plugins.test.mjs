@@ -44,14 +44,19 @@ test("closing workspaces cancels pending plugin registrations immediately and di
   });
   synchronizePlugins();
   await new Promise((done) => setImmediate(done));
-  const commands = useRegistry
+  let commands = useRegistry
     .getState()
     .commands.filter((command) => command.plugin === "async-example");
-  assert.equal(commands.length, 2);
-  assert.deepEqual(commands.map((command) => command.workspace).sort(), [
-    "A",
-    "B",
-  ]);
+  assert.equal(commands.length, 1);
+  assert.deepEqual(commands.map((command) => command.workspace), ["A"]);
+  useApp.setState({ active: "B" });
+  synchronizePlugins();
+  await new Promise((done) => setImmediate(done));
+  commands = useRegistry
+    .getState()
+    .commands.filter((command) => command.plugin === "async-example");
+  assert.equal(commands.length, 1);
+  assert.deepEqual(commands.map((command) => command.workspace), ["B"]);
   useApp.setState({ sessions: {}, order: [], active: "" });
   synchronizePlugins();
   assert.equal(useRegistry.getState().commands.length, 0);

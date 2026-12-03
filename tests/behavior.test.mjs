@@ -36,6 +36,7 @@ function fixture(t, overrides = {}) {
     listPlugins: async () => [],
     listDirectory: async () => [],
     rebuildIndex: async () => 0,
+    catalogDocuments: async () => [],
     saveSettings: async (settings) => {
       persisted = settings;
     },
@@ -192,6 +193,76 @@ test("closing a directory saves it and leaves another directory and its files in
   assert.equal(f.settings().sessions.A.file, "a.md");
   await state.openWorkspace();
   assert.equal(f.store.getState().sessions.A.file, "a.md");
+});
+test("startup hydrates only the active workspace and activation loads a warm one", async (t) => {
+  const note = (path) => ({
+    path,
+    name: path,
+    title: "a",
+    modified: 0,
+    created: 0,
+    size: 1,
+    metadata: {},
+    snippet: "",
+  });
+  const indexCalls = [];
+  const f = fixture(t, {
+    getSnapshot: async () => ({
+      workspaces: ["A", "B"].map((id) => ({ id, name: id, available: true })),
+      settings: {
+        activeWorkspace: "A",
+        sessions: {
+          A: { folder: "", file: "a.md", expanded: [""] },
+          B: { folder: "", file: "a.md", expanded: [""] },
+        },
+      },
+    }),
+    rebuildIndex: async (id) => {
+      indexCalls.push(id);
+      return 0;
+    },
+    catalogDocuments: async (id) => (id === "B" ? [note("a.md")] : []),
+  });
+  const store = f.store;
+  await store.getState().initialize();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(indexCalls, ["A"]);
+  assert.equal(store.getState().sessions.A.file, "a.md");
+  assert.equal(store.getState().sessions.B.file, "");
+  assert.equal(store.getState().sessions.B.restoreFile, "a.md");
+  assert.equal(store.getState().sessions.B.documents["a.md"], undefined);
+  assert.equal(store.getState().sessions.B.catalog.length, 1);
+  store.getState().activate("B");
+  await store.getState().hydrate("B");
+  assert.deepEqual(indexCalls, ["A", "B"]);
+  assert.equal(store.getState().sessions.B.file, "a.md");
+  assert.equal(store.getState().sessions.B.restoreFile, "");
+  assert.equal(store.getState().sessions.B.documents["a.md"].text, "B");
+  await new Promise((done) => setImmediate(done));
+  store.getState().activate("A");
+  await store.getState().hydrate("A");
+  store.getState().activate("B");
+  await store.getState().hydrate("B");
+  assert.deepEqual(indexCalls, ["A", "B"]);
+});
+test("persisting warm workspaces keeps the last opened file without loading it", async (t) => {
+  const f = fixture(t, {
+    getSnapshot: async () => ({
+      workspaces: ["A", "B"].map((id) => ({ id, name: id, available: true })),
+      settings: {
+        activeWorkspace: "A",
+        sessions: {
+          A: { folder: "", file: "a.md", expanded: [""] },
+          B: { folder: "", file: "b.md", expanded: [""] },
+        },
+      },
+    }),
+  });
+  const store = f.store;
+  await store.getState().initialize();
+  await store.getState().persistSettings();
+  assert.equal(f.settings().sessions.B.file, "b.md");
+  assert.equal(store.getState().sessions.B.documents["b.md"], undefined);
 });
 test("relative attachments resolve within a directory and reject escape or URL schemes", () => {
   assert.equal(resolveLink("计划/a.md", "../图片/a%20b.png"), "图片/a b.png");

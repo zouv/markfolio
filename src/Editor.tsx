@@ -727,6 +727,15 @@ export const editorActions = {
       if (id.startsWith(`${workspace}:`)) states.delete(id);
     pluginExtensions.delete(workspace);
   },
+  trim(workspace: string, keepPath: string) {
+    const documents = useApp.getState().sessions[workspace]?.documents ?? {};
+    for (const id of states.keys()) {
+      if (!id.startsWith(`${workspace}:`)) continue;
+      const path = id.slice(workspace.length + 1);
+      // 保留当前文档与未保存文档的撤销历史，其余暖态文档按需从缓冲重建。
+      if (path !== keepPath && !documents[path]?.dirty) states.delete(id);
+    }
+  },
   prune(workspace: string) {
     const documents = useApp.getState().sessions[workspace]?.documents ?? {};
     for (const id of states.keys()) if (id.startsWith(`${workspace}:`) && !(id.slice(workspace.length + 1) in documents) && !views.has(id)) states.delete(id);

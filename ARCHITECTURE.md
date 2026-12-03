@@ -33,7 +33,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | src/commands.ts、shortcuts.ts | 稳定核心命令 ID、快捷键规范化与冲突校验 |
 | src/fileOperations.ts、settings.ts | 批量文件操作与变更摘要、设置草稿差量合并和搜索目录 |
 | src/components/ | 文件树、设置、冲突比较、按钮及插件面板 |
-| src/store.ts、types.ts | 工作区独立会话、文档缓冲、保存队列、类型与相对路径 |
+| src/store.ts、types.ts | 工作区独立会话、热/暖激活、文档缓冲、保存队列、类型与相对路径 |
 | src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰（代码块按真实源码行渲染、仅隐藏围栏标记）、主题化语法高亮（`syntaxColors`）、编辑器命令与设置重配；Ctrl/Cmd+点击链接经 linkActions.ts 打开；右键派发 `markfolio-editor-menu` 自定义事件 |
 | src/components/EditorContextMenu.tsx | 编辑区右键菜单：剪切/复制/粘贴、撤销/重做、查找、行与表格操作，以及全部受支持 Markdown 语法（标题、强调、上下标、脚注、定义列表、表格、公式、Mermaid、ABC/Fountain、Wiki 链接等）的插入与切换 |
 | src/linkActions.ts | 编辑区链接打开：相对笔记/附件/媒体与 HTTPS 外链，复用 externalLinkHosts 允许规则 |
@@ -62,7 +62,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 改什么 | 入口 |
 |---|---|
 | 菜单与工具栏行为 | TitleBar 的应用菜单/最近打开子菜单/窗口命令；MenuBar 的分组下拉（menu.json）；App 的 dispatchRef.current、menuSignature；coreCommands；menu_state::update |
-| 工作目录页签 | TitleBar：order/active、closeWorkspace、moveWorkspace、右键菜单（资源管理器打开目录）；+ 调用 openWorkspace 后插入到右侧 |
+| 工作目录页签 | TitleBar：order/active、closeWorkspace、moveWorkspace、右键菜单（资源管理器打开目录）；+ 调用 openWorkspace 后插入到右侧；store::activate/hydrate 负责暖态按需加载 |
 | 文档页签 | FileTabs：session.documents 为页签集合、session.file 为活动项；store::closeDocument；editorActions.prune；右键复制相对/完整路径 |
 | 文档列表右键 | DocumentList：标题与篇数同行、排序/反转/摘要详情为统一按钮组（自定义排序菜单）；空白区右键新建笔记或在资源管理器中打开；笔记菜单复用 NoteMenuItems；完整路径走 Rust `copy_entry_path` |
 | 文件树右键与目录展开 | FileTree：顶部显示工作区名+显示/隐藏第二栏与刷新/定位当前文档按钮，不再显示根目录行；笔记菜单复用 NoteMenuItems；目录菜单新建笔记/目录、复制路径、资源管理器打开；空白右键根目录新建；目录左键单击展开/收起 |
@@ -103,7 +103,7 @@ contextFor 绑定实例工作区；synchronizePlugins 对照启用状态，创�
 - 标题栏菜单栏：MenuBar 读取 `src-tauri/menu.json` 渲染分组 → 每个菜单项用 App 的 menuSignature 结果（id/enabled/checked/shortcut）显示状态 → 点击经同一 run/dispatch 执行；menu.json 同时供隐藏原生菜单使用，改菜单分组或标题时两处一起生效。
 - 标题栏与窗口：主窗口 decorations=false → TitleBar 使用 data-tauri-drag-region 拖动/双击最大化 → 自绘最小化/最大化/关闭调用 window API → 边缘手柄 startResizeDragging；关闭仍进入 onCloseRequested 的保存/托盘/退出流程。
 - 启动显示与窗口状态：主窗口与笔记窗口 `visible=false` → App 挂载后立即恢复主窗口几何、把窗口/WebView 底色设为欢迎层深色并 `show`，同时渲染 `StartupSplash`；`state.ready` 后欢迎层至少展示约 650ms 再淡出，窗口底色随后切回主题色。窗口状态存 localStorage，尺寸用逻辑像素、位置用物理像素，离屏位置不恢复。
-- 工作目录/文件页签：工作目录页签绑定 state.order/active，拖动经 moveWorkspace 重排；文件页签来自 session.documents，点击 openDocument，关闭先保存再删除缓冲并由 editorActions.prune 清理编辑器缓存。
+- 工作目录/文件页签：工作目录页签绑定 state.order/active，拖动经 moveWorkspace 重排；只有活动工作区按热态运行（目录树、文档、插件、即时刷新与索引），非活动页签保留 tree/catalog/文档并在切回时由 hydrate 统一 refresh、恢复上次文档和增量索引；文件页签来自 session.documents，点击 openDocument，关闭先保存再删除缓冲并由 editorActions.prune 清理编辑器缓存。
 - 快速搜索：Ctrl+P → QuickOpen 合并各工作目录 catalog（空索引回退文件树）→ 标题/路径/别名/标签模糊评分与高亮 → Enter 激活所属工作目录并打开笔记，#标题 跳转。
 - 检索：扫描或文件事件 → 按 mtime 纳秒与大小跳过未变文件 → SQLite 事务更新 catalog → 字段/排除/OR/短语/通配/日期筛选和评分。索引可删除重建；不缓存加密正文。
 - 插件：安装清单/入口/样式 → 默认停用 → 各工作区启用 → 命令/设置/面板/编辑扩展注册 → 停用或关闭时清理。所有异步写入带原工作区 ID。
@@ -180,6 +180,7 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - 外部工具必须按 `ahk_class Tauri Window` 定位主窗口：进程还有 `Tao Thread Event Target` 等辅助窗口，向 Tao 辅助窗口投递 `WM_CLOSE` 会销毁事件循环消息目标，表现为自定义 IPC 仍正常、所有 `plugin:window|*` 都报 `failed to send message to the webview`。
 - 外部 `WinShow` 只改 Win32 状态，不同步 Tao 的 `VISIBLE` 缓存，后续 `hide/maximize` 可能因状态无变化而失效。`lib.rs` 在 `Focused(true)` 且窗口实际可见时仅调用 `window.show()` 同步缓存；实际已隐藏时跳过，避免延迟焦点事件撤销隐藏。不要额外 `webview.show()` 或 `webview.set_focus()`。
 - 文件页签栏放在 list+editor 的 workspace-main 内，默认位于第 2+3 栏顶部；layoutOrder 仍控制 list/editor 顺序，关闭页签前先保存，避免静默丢失未保存内容。
+- 工作目录页签采用热/暖两态：启动只 hydrate 活动工作区；暖态保留页签、tree、catalog 和文档缓冲，但停止插件实例/定时器、不按文件事件刷新界面，只做低频（约 5 分钟）索引补齐，切回时立即 refresh + 恢复 `restoreFile`，仅在 `stale` 或首次加载时增量补索引。插件只在活动工作区运行（`synchronizePlugins` 只看 active）；`settings.sessions` 持久化用 `file || restoreFile`，避免暖态尚未加载文档时覆盖上次路径；切走时只保留当前文档的 EditorState，其余按需重建。快速搜索与提醒读取暖态 catalog，可能滞后到激活或低频补齐。
 - 独立实现，未复制 Obsidian 核心；源码插件移植需按各许可证审查。
 
 <!-- vibe-coding-starter 2026-11-11.1 · 文档体系版本标记 -->

@@ -27,6 +27,10 @@ export type Session = {
   info: WorkspaceInfo;
   folder: string;
   file: string;
+  // 暖态工作区尚未加载文档时，用这里保存上次打开的路径；file 只在真正打开后写入。
+  restoreFile: string;
+  // 索引可能落后于磁盘（启动恢复、暖态文件变动）；激活/定时补齐后清除。
+  stale: boolean;
   expanded: string[];
   tree: Record<string, FileEntry[]>;
   documents: Record<string, Buffer>;
@@ -56,6 +60,8 @@ export type State = {
   openWorkspace(): Promise<void>;
   openRecentWorkspace(recentId: string): Promise<void>;
   activate(id: string): void;
+  hydrate(id: string): Promise<void>;
+  markStale(id: string): void;
   moveWorkspace(id: string, index: number): void;
   closeWorkspace(id: string): Promise<void>;
   closeDocument(id: string, path: string): Promise<void>;
@@ -87,6 +93,8 @@ function initialSession(info: WorkspaceInfo, settings: Settings): Session {
     info,
     folder: saved?.folder ?? "",
     file: "",
+    restoreFile: saved?.file ?? "",
+    stale: true,
     expanded: saved?.expanded ?? [""],
     tree: {},
     documents: {},
@@ -106,6 +114,7 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
   let settingsQueue = Promise.resolve();
   let initializing: Promise<void> | undefined;
   const opening = new Map<string, number>();
+  const hydrating = new Map<string, Promise<void>>();
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   const queues = new Map<string, Promise<void>>();
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -113,7 +122,7 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
   const mainWindow = () => api.isMainWindow?.() !== false;
   function persistenceSnapshot(state: State, candidate = state.settings): Settings {
     if (!mainWindow()) return {...candidate, activeWorkspace:diskSettings?.activeWorkspace ?? candidate.activeWorkspace, sessions:diskSettings?.sessions ?? candidate.sessions};
-    return {...candidate, activeWorkspace:state.active, sessions:{...candidate.sessions,...Object.fromEntries(Object.entries(state.sessions).map(([id,session])=>[id,{folder:session.folder,file:session.file,expanded:session.expanded}]))}};
+    return {...candidate, activeWorkspace:state.active, sessions:{...candidate.sessions,...Object.fromEntries(Object.entries(state.sessions).map(([id,session])=>[id,{folder:session.folder,file:session.file || session.restoreFile,expanded:session.expanded}]))}};
   }
 
   const store = create<State>((set, get) => {
@@ -137,6 +146,30 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
           documents: { ...session.documents, [path]: { ...buffer, ...patch } },
         });
     }
+    async function hydrateWorkspace(id: string): Promise<void> {
+      const session = get().sessions[id];
+      if (!session || !session.info.available) return;
+      const existing = hydrating.get(id);
+      if (existing) return existing;
+      let task: Promise<void>;
+      task = (async () => {
+        await get().refresh(id);
+        const current = get().sessions[id];
+        if (!current || current.mutating) return;
+        const target = current.restoreFile;
+        if (target && !current.file)
+          await get().openDocument(id, target).catch(() => {});
+        if (target) patchSession(id, { restoreFile: "" });
+        // 启动恢复或暖态文件变动后索引可能落后；没有待补变更时不必重复读取整份 catalog。
+        if (current.stale || target) void get().reindex(id);
+      })()
+        .catch((error) => get().setNotice(displayError(error)))
+        .finally(() => {
+          if (hydrating.get(id) === task) hydrating.delete(id);
+        });
+      hydrating.set(id, task);
+      return task;
+    }
     async function adoptWorkspace(info: WorkspaceInfo): Promise<void> {
       if (!get().sessions[info.id])
         set((state) => ({
@@ -148,13 +181,7 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
         }));
       patchSession(info.id, { info });
       get().activate(info.id);
-      await get().refresh(info.id);
-      const previous = get().settings.sessions[info.id]?.file;
-      if (previous && !get().sessions[info.id]?.file)
-        await get()
-          .openDocument(info.id, previous)
-          .catch(() => {});
-      void get().reindex(info.id);
+      await get().hydrate(info.id);
     }
     function persist(): void {
       clearTimeout(persistTimer);
@@ -205,27 +232,35 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
               ]),
             );
             const order = workspaces.map((info) => info.id);
+            const active = order.includes(settings.activeWorkspace)
+              ? settings.activeWorkspace
+              : (order[0] ?? "");
             set({
               ready: true,
               settings,
               sessions,
               order,
-              active: order.includes(settings.activeWorkspace)
-                ? settings.activeWorkspace
-                : (order[0] ?? ""),
+              active,
               version: info.version,
               plugins,
             });
-            for (const info of workspaces) {
-              if (!info.available) continue;
-              await get().refresh(info.id);
-              const previous = !mainWindow()&&context?.note?context.note:settings.sessions[info.id]?.file;
-              if (previous)
-                await get()
-                  .openDocument(info.id, previous)
-                  .catch(() => {});
-              void get().reindex(info.id);
-            }
+            // 启动只预热活动工作区；其他页签保持暖态，目录树、文档和插件在首次激活时加载。
+            if (!mainWindow() && context?.note)
+              patchSession(active, { restoreFile: context.note });
+            if (get().sessions[active]?.info.available)
+              await get().hydrate(active);
+            await Promise.all(
+              workspaces.map(async (item) => {
+                if (!item.available || item.id === active) return;
+                // 暖态 catalog 只读已有索引，供跨目录快速搜索与提醒使用；不触发目录扫描。
+                try {
+                  const catalog = await api.catalogDocuments(item.id);
+                  patchSession(item.id, { catalog });
+                } catch {
+                  /* 索引尚未建立时保持空 catalog，激活后会重建 */
+                }
+              }),
+            );
           } catch (error) {
             set({ ready: true });
             get().setNotice(displayError(error));
@@ -261,8 +296,17 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
       },
       activate(id) {
         if (!get().sessions[id]) return;
+        if (get().active === id) return;
         set({ active: id });
+        void get().hydrate(id);
         persist();
+      },
+      hydrate(id) {
+        return hydrateWorkspace(id);
+      },
+      markStale(id) {
+        const session = get().sessions[id];
+        if (session && !session.stale) patchSession(id, { stale: true });
       },
       moveWorkspace(id, index) {
         if (!get().sessions[id]) return;
@@ -281,6 +325,7 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
           throw new Error(t("正在处理文件，请稍后关闭工作目录"));
         for (const [path, buffer] of Object.entries(session.documents))
           if (buffer.dirty) await get().save(id, path);
+        const wasActive = get().active === id;
         set((state) => ({
           settings: {
             ...state.settings,
@@ -288,7 +333,7 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
               ...state.settings.sessions,
               [id]: {
                 folder: session.folder,
-                file: session.file,
+                file: session.file || session.restoreFile,
                 expanded: session.expanded,
               },
             },
@@ -306,6 +351,10 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
           };
         });
         persist();
+        if (wasActive) {
+          const next = get().active;
+          if (next) void get().hydrate(next);
+        }
       },
       async refresh(id) {
         const session = get().sessions[id];
@@ -410,6 +459,8 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
         const session = get().sessions[id];
         if (!session) return;
         if (session.mutating) throw new Error(t("正在处理文件，请稍后打开文档"));
+        // 显式打开优先于激活时恢复上次文档，避免异步补加载覆盖用户选择。
+        if (session.restoreFile) patchSession(id, { restoreFile: "" });
         const request = (opening.get(id) ?? 0) + 1;
         opening.set(id, request);
         if (!session.documents[path]) {
@@ -601,7 +652,7 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
                   id,
                   {
                     folder: session.folder,
-                    file: session.file,
+                    file: session.file || session.restoreFile,
                     expanded: session.expanded,
                   },
                 ]),
@@ -650,12 +701,12 @@ export function createAppStore(apiService: typeof defaultApi = defaultApi) {
         try {
           const count = await api.rebuildIndex(id, notify);
           const catalog = await api.catalogDocuments(id);
-          patchSession(id, { indexing: false, catalog });
+          patchSession(id, { indexing: false, catalog, stale: false });
           const query = get().sessions[id]?.query;
           if (query) await get().search(id, query);
           if (notify) get().setNotice(t("索引已更新 · {0} 篇 Markdown 文档", count));
         } catch (error) {
-          patchSession(id, { indexing: false });
+          patchSession(id, { indexing: false, stale: true });
           get().setNotice(displayError(error));
         }
       },

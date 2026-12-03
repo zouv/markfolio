@@ -28,6 +28,7 @@ function fixture(t, overrides = {}) {
     }),
     listDirectory: async () => [],
     rebuildIndex: async () => 0,
+    catalogDocuments: async () => [],
     closeWorkspace: async () => {},
     saveSettings: async (settings) => {
       writes.push(structuredClone(settings));
