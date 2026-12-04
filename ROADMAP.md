@@ -2,7 +2,7 @@
 
 ## 当前状态（2026-12-03）
 
-0.7.0 已发布：编辑区完整右键菜单、README 按开源仓库规范重写、文档与第三方笔记应用描述清理。GitHub Release `v0.7.0` 已上传 NSIS/MSI、Release/Debug zip 与 SHA256SUMS；46 项 Node、32 项 Rust（另 2 项默认忽略）、65 项界面测试通过，fmt/clippy/类型检查与 check-docs 通过。真实桌面验收仍待完成。同日完成工作目录热/暖两态。
+0.7.1 已发布：工作目录页签热/暖分层（启动只加载活动工作区；暖态保留页签与索引、插件仅随活动工作区运行，切回时补水）。GitHub Release `v0.7.1` 已上传 NSIS/MSI、Release/Debug zip 与 SHA256SUMS；46 项 Node、32 项 Rust（另 2 项默认忽略）、65 项界面测试通过，fmt/clippy/类型检查与 check-docs 通过。真实桌面验收仍待完成。0.7.0 的编辑区右键菜单与 README 重构见 CHANGELOG。
 
 ## 已完成实现
 
