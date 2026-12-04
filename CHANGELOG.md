@@ -2,7 +2,7 @@
 
 遵循 Keep a Changelog 与语义化版本。版本唯一来源为 src-tauri/Cargo.toml。
 
-## [未发布]
+## [0.7.1] - 2026-12-05
 
 ### 变更
 
