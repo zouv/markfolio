@@ -487,3 +487,47 @@ test("编辑区右键落在选区外时移动光标，不破坏选区外内容",
   expect(secondLine).toContain("第二行");
   expect(secondLine).toContain("~~删除文本~~");
 });
+
+test("查找面板位于编辑区左上角，输入框内 Ctrl+A 只选中输入文本", async ({ page }) => {
+  await setEditor(page, "# 标题\n\n正文。\n", "markdown", "editor");
+  await page.keyboard.press("Control+f");
+  const search = page.locator('.cm-search input[name="search"]');
+  await expect(search).toBeVisible();
+  const panel = await page.locator(".cm-panels-top .cm-search").boundingBox();
+  const editor = await page.locator(".editor-pane").boundingBox();
+  expect(panel!.x - editor!.x).toBeLessThan(24);
+  expect(panel!.y - editor!.y).toBeLessThan(24);
+  await search.fill("标题");
+  await search.press("Control+a");
+  expect(await search.evaluate((input: HTMLInputElement) => input.selectionStart === 0 && input.selectionEnd === input.value.length)).toBe(true);
+  const url = await appModule(page);
+  expect(await page.evaluate(async (module) => {
+    const { codeMirror } = await import(/* @vite-ignore */ module);
+    const view = codeMirror.view.EditorView.findFromDOM(document.querySelector(".cm-editor")!);
+    const { from, to } = view.state.selection.main;
+    return from === to;
+  }, url)).toBe(true);
+});
+
+test("编辑与预览并排时，滚动编辑区会按源码行对齐预览区", async ({ page }) => {
+  const original = Array.from({ length: 80 }, (_, index) => `## 第 ${index} 节\n\n这是第 ${index} 段的正文内容，用于验证滚动联动。\n`).join("\n");
+  await setEditor(page, original, "markdown", "split");
+  const url = await appModule(page);
+  const result = await page.evaluate(async (module) => {
+    const editor = document.querySelector<HTMLElement>(".editor-pane .cm-scroller")!;
+    const preview = document.querySelector<HTMLElement>(".preview-pane .markdown-preview")!;
+    editor.scrollTop = (editor.scrollHeight - editor.clientHeight) * 0.5;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const { codeMirror } = await import(/* @vite-ignore */ module);
+    const view = codeMirror.view.EditorView.findFromDOM(document.querySelector(".cm-editor")!);
+    const editorLine = view.state.doc.lineAt(view.lineBlockAtHeight(editor.scrollTop).from).number - 1;
+    const previewTop = preview.getBoundingClientRect().top;
+    const anchor = [...preview.querySelectorAll<HTMLElement>("[data-line]")]
+      .find((element) => element.getBoundingClientRect().top >= previewTop - 4);
+    return { editorScroll: editor.scrollTop, previewScroll: preview.scrollTop, editorLine, previewLine: anchor ? Number(anchor.dataset.line) : -1 };
+  }, url);
+  expect(result.editorScroll).toBeGreaterThan(0);
+  expect(result.previewScroll).toBeGreaterThan(0);
+  expect(result.previewLine).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(result.editorLine - result.previewLine)).toBeLessThanOrEqual(2);
+});

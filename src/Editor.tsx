@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { english } from "./translations";
 import { useEffect, useRef } from "react";
 import * as codeMirrorState from "@codemirror/state";
 import * as codeMirrorView from "@codemirror/view";
@@ -17,7 +18,7 @@ import {
   moveLineUp, moveLineDown, copyLineUp, copyLineDown, deleteLine, toggleComment,
   selectAll, selectLine, indentSelection,
 } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
+import { openSearchPanel, search } from "@codemirror/search";
 import { useApp, type Buffer } from "./store";
 import type { Settings } from "./types";
 import { parentPath, relativeLink, displayError } from "./types";
@@ -29,6 +30,7 @@ import { emacs } from "@replit/codemirror-emacs";
 import { livePreview } from "./livePreview";
 import { openMarkdownLink } from "./linkActions";
 import { editTable,type TableAction } from "./tableEditing";
+import { attachScrollSync } from "./scrollSync";
 
 const states = new Map<string, EditorState>();
 export const codeMirror = { state: codeMirrorState, view: codeMirrorView };
@@ -107,6 +109,124 @@ function theme(settings: Settings): Extension {
           background: "var(--selection) !important",
         },
         ".cm-panels": { background: "var(--surface)", color: "var(--text)" },
+        // 查找 / 替换面板：参考 VS Code 的浮动卡片，固定在编辑区左上角。
+        // 选择器故意多带一层类名，压过 @codemirror/search 的 baseTheme。
+        ".cm-panels.cm-panels-top": {
+          position: "absolute",
+          top: "8px",
+          left: "8px",
+          right: "auto",
+          width: "min(620px, calc(100% - 16px))",
+          background: "transparent",
+          border: "none",
+        },
+        ".cm-panels .cm-panel.cm-search": {
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: "4px",
+          padding: "6px 30px 6px 8px",
+          background: "var(--surface)",
+          border: "1px solid var(--border)",
+          borderRadius: "6px",
+          boxShadow: "0 6px 20px rgba(0, 0, 0, .22)",
+          fontFamily: "inherit",
+        },
+        // 第一行：查找输入框、大小写 / 正则 / 全字匹配开关、上一处 / 下一处、全选；
+        // 第二行：替换输入框与替换按钮。close 固定在右上角。
+        ".cm-panels .cm-search br": { order: "6", flex: "0 0 100%", height: "0" },
+        ".cm-panels .cm-search input[name=search]": { order: "1" },
+        ".cm-panels .cm-search .cm-button[name=next]": { order: "3" },
+        ".cm-panels .cm-search .cm-button[name=prev]": { order: "4" },
+        ".cm-panels .cm-search .cm-button[name=select]": { order: "5" },
+        ".cm-panels .cm-search input[name=replace]": { order: "7" },
+        ".cm-panels .cm-search .cm-button[name=replace]": { order: "8" },
+        ".cm-panels .cm-search .cm-button[name=replaceAll]": { order: "9" },
+        ".cm-panels .cm-search .cm-textfield": {
+          flex: "1 1 150px",
+          minWidth: "100px",
+          height: "26px",
+          margin: "0",
+          padding: "0 8px",
+          border: "1px solid var(--border)",
+          borderRadius: "4px",
+          outline: "none",
+          background: "var(--editor)",
+          color: "var(--text)",
+          fontFamily: "inherit",
+          fontSize: "13px",
+        },
+        ".cm-panels .cm-search .cm-textfield:focus": { borderColor: "var(--accent)" },
+        ".cm-panels .cm-search .cm-button": {
+          height: "26px",
+          margin: "0",
+          padding: "0 8px",
+          border: "1px solid transparent",
+          borderRadius: "4px",
+          background: "transparent",
+          color: "var(--text)",
+          fontFamily: "inherit",
+          fontSize: "12px",
+          cursor: "pointer",
+        },
+        ".cm-panels .cm-search .cm-button:hover": { background: "var(--hover)" },
+        // 上一处 / 下一处只显示箭头，文字保留给读屏软件。
+        ".cm-panels .cm-search .cm-button[name=next], .cm-panels .cm-search .cm-button[name=prev]": {
+          width: "24px",
+          padding: "0",
+          fontSize: "0",
+        },
+        ".cm-panels .cm-search .cm-button[name=next]::before": { content: '"↓"', fontSize: "14px" },
+        ".cm-panels .cm-search .cm-button[name=prev]::before": { content: '"↑"', fontSize: "14px" },
+        // 三个选项做成 VS Code 风格的紧凑开关（Aa / .* / \\b），文字保留给读屏软件。
+        ".cm-panels .cm-search label": {
+          order: "2",
+          position: "relative",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: "24px",
+          height: "24px",
+          margin: "0",
+          borderRadius: "4px",
+          color: "var(--muted)",
+          fontFamily: "inherit",
+          fontSize: "0",
+          lineHeight: "1",
+          whiteSpace: "nowrap",
+          cursor: "pointer",
+        },
+        ".cm-panels .cm-search label:hover": { background: "var(--hover)", color: "var(--text)" },
+        ".cm-panels .cm-search label:has(input:checked)": { background: "var(--selection)", color: "var(--text)" },
+        ".cm-panels .cm-search label:has(input:focus-visible)": { outline: "1px solid var(--accent)" },
+        ".cm-panels .cm-search label input[type=checkbox]": {
+          position: "absolute",
+          inset: "0",
+          width: "100%",
+          height: "100%",
+          margin: "0",
+          opacity: "0",
+          cursor: "inherit",
+        },
+        ".cm-panels .cm-search label:nth-of-type(1)::after": { content: '"Aa"', fontSize: "11px", lineHeight: "24px" },
+        ".cm-panels .cm-search label:nth-of-type(2)::after": { content: '".*"', fontSize: "11px", lineHeight: "24px" },
+        ".cm-panels .cm-search label:nth-of-type(3)::after": { content: '"\\\\b"', fontSize: "11px", lineHeight: "24px" },
+        ".cm-panels .cm-search .cm-button[name=close]": {
+          position: "absolute",
+          top: "6px",
+          right: "6px",
+          width: "22px",
+          height: "22px",
+          margin: "0",
+          padding: "0",
+          border: "none",
+          borderRadius: "4px",
+          background: "transparent",
+          color: "var(--muted)",
+          fontSize: "16px",
+          lineHeight: "20px",
+        },
+        ".cm-panels .cm-search .cm-button[name=close]:hover": { background: "var(--hover)", color: "var(--text)" },
         ".cm-lineNumbers": { display: settings.lineNumbers ? "flex" : "none" },
       },
       { dark: settings.theme === "dark" },
@@ -117,6 +237,27 @@ function theme(settings: Settings): Extension {
     settings.tabMovesFocus ? [] : keymap.of([{ key: "Tab", run: indentMore }, { key: "Shift-Tab", run: indentLess }]),
     settings.keyMode === "vim" ? vim() : settings.keyMode === "emacs" ? emacs() : [],
   ];
+}
+function language(locale: Settings["locale"]): Extension {
+  // 直接按当前设置取文案，不依赖 i18n 的全局 setLocale 时序（子组件 effect 先于 App 的同步 effect）。
+  const phrase = (message: string) => locale === "en" ? english[message] ?? message : message;
+  return EditorState.phrases.of({
+    Find: phrase("查找文本"),
+    Replace: phrase("替换文本"),
+    next: phrase("下一个"),
+    previous: phrase("上一个"),
+    all: phrase("全选"),
+    "match case": phrase("区分大小写"),
+    regexp: phrase("正则表达式"),
+    "by word": phrase("全字匹配"),
+    replace: phrase("替换"),
+    "replace all": phrase("全部替换"),
+    close: phrase("关闭查找"),
+    "current match": phrase("当前匹配"),
+    "on line": phrase("位于行"),
+    "Go to line": phrase("跳转到行"),
+    Go: phrase("跳转"),
+  });
 }
 function extensionsFor(workspace: string): Extension[] {
   return [...(pluginExtensions.get(workspace)?.values() ?? [])];
@@ -144,11 +285,13 @@ function createEditorState(
     doc: buffer.text,
     extensions: [
       basicSetup,
+      // 查找面板固定在编辑区顶部（样式上浮动在左上角）。
+      search({ top: true }),
       syntaxHighlighting(syntaxColors),
       bookmarks,
       liveConfiguration.of(livePreview(liveOptions(workspace, buffer.path, settings, readOnly))),
       markdown({ base: markdownLanguage, codeLanguages: languages }),
-      configuration.of(theme(settings)),
+      configuration.of([theme(settings), language(settings.locale)]),
       extensionConfiguration.of(extensionsFor(workspace)),
       EditorView.domEventHandlers({
         contextmenu(event, view) {
@@ -781,6 +924,7 @@ export default function Editor({
     viewRef.current?.dispatch({
       effects: [configuration.reconfigure([
         theme(settings),
+        language(settings.locale),
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
       ]), liveConfiguration.reconfigure(livePreview(liveOptions(workspace, buffer.path, settings, readOnly)))],
@@ -793,6 +937,14 @@ export default function Editor({
         changes: { from: 0, to: view.state.doc.length, insert: buffer.text },
       });
   }, [buffer.text]);
+  useEffect(() => {
+    const view = viewRef.current;
+    const preview = container.current
+      ?.closest(".editing-panes")
+      ?.querySelector<HTMLElement>(".preview-pane .markdown-preview");
+    if (settings.mode !== "split" || !view || !preview) return;
+    return attachScrollSync(view, preview);
+  }, [settings.mode, workspace, buffer.path]);
   return (
     <div className="editor-host" ref={container} aria-label={t("Markdown 编辑器")} />
   );

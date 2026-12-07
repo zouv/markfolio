@@ -12,6 +12,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 编辑、保存、会话 | src/Editor.tsx、src/components/EditorContextMenu.tsx、src/store.ts、src/types.ts | 插件安装 | §2.1、§3 |
 | 快速搜索、文件页签 | src/components/NoteManagement.tsx、FileTabs.tsx、src/store.ts | 打包 | §2.1、§3 |
 | Markdown 预览与链接 | src/Preview.tsx、src/markdown.ts | 打包 | §2.1 |
+| 查找面板、编辑与预览滚动 | src/Editor.tsx（search 配置与主题）、src/scrollSync.ts、src/markdown.ts（data-line） | 打包 | §2.1、§3 |
 | 文件、搜索、监听、IPC | library/files/index/links/crypto.rs、commands.rs、src/api.ts、tests/ | CSS | §2.2、§4 |
 | 导入导出、桌面、本地服务 | transfer/desktop/native_menu/external/ai/api_server.rs、对应 components | 编辑内核 | §2.2 |
 | 插件 | src/plugins/、docs/04-插件开发.md | 打包 | §2.3 |
@@ -34,10 +35,11 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | src/fileOperations.ts、settings.ts | 批量文件操作与变更摘要、设置草稿差量合并和搜索目录 |
 | src/components/ | 文件树、设置、冲突比较、按钮及插件面板 |
 | src/store.ts、types.ts | 工作区独立会话、热/暖激活、文档缓冲、保存队列、类型与相对路径 |
-| src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰（代码块按真实源码行渲染、仅隐藏围栏标记）、主题化语法高亮（`syntaxColors`）、编辑器命令与设置重配；Ctrl/Cmd+点击链接经 linkActions.ts 打开；右键派发 `markfolio-editor-menu` 自定义事件 |
+| src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰（代码块按真实源码行渲染、仅隐藏围栏标记）、主题化语法高亮（`syntaxColors`）、编辑器命令与设置重配；查找面板用 `search({top:true})` + 主题内的 `.cm-panels*` 浮动卡片样式，文案经 `EditorState.phrases` 跟随语言；Ctrl/Cmd+点击链接经 linkActions.ts 打开；右键派发 `markfolio-editor-menu` 自定义事件 |
+| src/scrollSync.ts | 编辑区与预览区双向滚动联动：以 Markdown 源码行号为锚点插值，仅并排模式启用；回传的 scroll 事件用方向标记忽略，避免两侧互相追逐 |
 | src/components/EditorContextMenu.tsx | 编辑区右键菜单：剪切/复制/粘贴、撤销/重做、查找、行与表格操作，以及全部受支持 Markdown 语法（标题、强调、上下标、脚注、定义列表、表格、公式、Mermaid、ABC/Fountain、Wiki 链接等）的插入与切换 |
 | src/linkActions.ts | 编辑区链接打开：相对笔记/附件/媒体与 HTTPS 外链，复用 externalLinkHosts 允许规则 |
-| src/markdown.ts、Preview.tsx | Markdown 解析、标题锚点、任务切换、附件与图表渲染 |
+| src/markdown.ts、Preview.tsx | Markdown 解析、标题锚点、任务切换、附件与图表渲染；块级 token 写入 `data-line` 源行号，供滚动联动定位 |
 | src/api.ts | 所有 IPC 的唯一 TypeScript 封装 |
 | src/plugins/sdk.ts、runtime.ts、isolated.ts、public/plugin-frame.* | SDK 1/2、工作区实例、默认隔离 Worker/iframe 与显式可信 ESM、生命周期 |
 | src/metadata.ts、conversion.ts | Front Matter 保留式修改、HTML 转换 |
@@ -68,6 +70,8 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 文件树右键与目录展开 | FileTree：顶部显示工作区名+显示/隐藏第二栏与刷新/定位当前文档按钮，不再显示根目录行；笔记菜单复用 NoteMenuItems；目录菜单新建笔记/目录、复制路径、资源管理器打开；空白右键根目录新建；目录左键单击展开/收起 |
 | 编辑区链接打开 | Editor 的 domEventHandlers mousedown → linkTargetAt（Link/Autolink/URL）→ linkActions::openMarkdownLink；Ctrl/Cmd+点击生效，外链沿用 externalLinkHosts 确认规则 |
 | 编辑区右键菜单 | Editor 的 contextmenu 处理器阻止原生菜单并派发 `markfolio-editor-menu` → App 渲染 EditorContextMenu；菜单项经 editorActions.format/copy/cut 或 run(commandId) 执行，右键落在选区外时先折叠光标到点击位置 |
+| 查找 / 替换面板 | Editor 的 `search({top:true})` + 同一状态里的 `EditorState.phrases`；`theme()` 内 `.cm-panels.cm-panels-top` 与 `.cm-search` 规则负责左上角浮动卡片、紧凑按钮与两行布局；`editorActions.find` 调 openSearchPanel |
+| 编辑与预览滚动联动 | Editor 的 split 模式副作用调用 `scrollSync.ts::attachScrollSync(view, preview)`；预览块级元素靠 `markdown.ts` 写入的 `data-line` 作为锚点，编辑区用 `lineBlockAtHeight` / `lineBlockAt` 做行 ↔ 像素换算 |
 | 移动目录选择 | App::submitEntry 的 move/batch-move 分支；DirectoryPicker 调 `list_directory` 按需加载文件夹；operateFiles(...,"move",目标目录) 统一更新缓冲/历史/树 |
 | 快速搜索 | NoteManagement::QuickOpen、App 的 nav.quickOpen；跨工作目录 catalog/树回退、实时过滤与高亮 |
 | 关于对话框 | AboutDialog；应用菜单 app.about 打开，closeAbout 恢复焦点；第三方资源入口打开独立 ToolWindow |
@@ -105,6 +109,7 @@ contextFor 绑定实例工作区；synchronizePlugins 对照启用状态，创�
 - 启动显示与窗口状态：主窗口与笔记窗口 `visible=false` → App 挂载后立即恢复主窗口几何、把窗口/WebView 底色设为欢迎层深色并 `show`，同时渲染 `StartupSplash`；`state.ready` 后欢迎层至少展示约 650ms 再淡出，窗口底色随后切回主题色。窗口状态存 localStorage，尺寸用逻辑像素、位置用物理像素，离屏位置不恢复。
 - 工作目录/文件页签：工作目录页签绑定 state.order/active，拖动经 moveWorkspace 重排；只有活动工作区按热态运行（目录树、文档、插件、即时刷新与索引），非活动页签保留 tree/catalog/文档并在切回时由 hydrate 统一 refresh、恢复上次文档和增量索引；文件页签来自 session.documents，点击 openDocument，关闭先保存再删除缓冲并由 editorActions.prune 清理编辑器缓存。
 - 快速搜索：Ctrl+P → QuickOpen 合并各工作目录 catalog（空索引回退文件树）→ 标题/路径/别名/标签模糊评分与高亮 → Enter 激活所属工作目录并打开笔记，#标题 跳转。
+- 查找与滚动联动：`search({top:true})` 让查找面板固定在顶部 → theme 用 `.cm-panels.cm-panels-top` 绝对定位成左上角浮动卡片，close 固定右上角，输入与按钮分两行 → 预览侧块级 token 带 `data-line`，scrollSync 把编辑区可见行与预览块锚点互相插值；程序化滚动带来的回传事件由方向标记忽略。
 - 检索：扫描或文件事件 → 按 mtime 纳秒与大小跳过未变文件 → SQLite 事务更新 catalog → 字段/排除/OR/短语/通配/日期筛选和评分。索引可删除重建；不缓存加密正文。
 - 插件：安装清单/入口/样式 → 默认停用 → 各工作区启用 → 命令/设置/面板/编辑扩展注册 → 停用或关闭时清理。所有异步写入带原工作区 ID。
 - 导出：exportHtml 净化与渲染 → 内嵌本地附件/字体/图表/乐谱/剧本 → 保留选中笔记的 HTML/PDF 链接，不嵌入未选正文 → Rust 校验目标与写盘。transfer.rs 使用 htmd 转换 HTML/ENEX/OneNote。
@@ -160,12 +165,15 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - 编辑区右键菜单由 `Editor.tsx` 的 `contextmenu` 处理器派发 `markfolio-editor-menu`，不要在 App 里重复监听原生 DOM。右键落在选区外时先 `view.dispatch({selection:{anchor:pos}})` 折叠光标，落在选区内保留选区；菜单项通过 `editorActions.format/copy/cut` 或 `run(commandId)` 执行，新增 Markdown 语法时同时扩展 `formatChange` 与菜单分组。
 - 右键菜单不要用全屏 `context-backdrop` 拦截：遮罩会让第二次右键落空并弹出 WebView 原生菜单。用 `window` 的 `pointerdown`（捕获）+ Escape 关闭，并只忽略 `.context-menu` 内部点击；这样右键另一项会直接切换到新菜单。排序下拉同理不要依赖原生 `select`（WebView2 深色弹层不可控），用自定义菜单。
 - 活动行使用整行 `--active-line` 色块表达（不再画左侧竖线）；有实际选区（非光标）的行由 livePreview 加 `cm-live-selected`，CSS 在该类上把活动行背景与引用竖线让位给选区色，避免不透明行背景盖住框选。引用行不要加 padding/border，竖线用背景画，框选时隐藏。
-- 编辑类快捷键（`edit.*` / `format.*`）只在事件目标位于 `.cm-editor` 内时执行；否则快速搜索、文档列表或输入框里的 Ctrl+A 会被全局捕获处理器截走，误选整篇文档。
+- 编辑类快捷键（`edit.*` / `format.*`）只在事件目标位于 `.cm-content` 内时执行；不能用 `.cm-editor`：CodeMirror 的查找面板与跳转行对话框也挂在 `.cm-editor` 下，宽判断会劫持这些输入框的 Ctrl+A、Ctrl+Z 等原生编辑键，误选/撤销整篇文档。
+- 编辑/预览滚动联动不要按 `scrollTop` 比例同步：图片、表格、代码块与实时预览 widget 的高度差异会让两侧持续漂移。预览块级 token 的 `data-line` 由 `markdown.ts` 的 markfolio-attributes 规则写入；新增/调整 Markdown 渲染规则时若丢弃该属性，滚动对齐会退化成比例估算。
+- CodeMirror 查找面板用 `EditorView.theme` 覆盖样式时要多带一层 `.cm-panels` 前缀（如 `.cm-panels .cm-search label`）：`@codemirror/search` 的 baseTheme 在面板首次打开时追加，选择器同权重且顺序在后，否则覆盖不生效。
 - 编辑器水平留白必须放在 `.cm-line` 上，不能放 `.cm-content`：CodeMirror 整行选区从 content 左边界 + 行内边距开始绘制，放在 content 上会让选区左右各多出内容内边距、压到行号一侧。块级 widget 不在 `.cm-line` 内，需要自带左右 `margin` 对齐正文列。
 - GFM 裸地址在语法树中是 Paragraph 下的 `URL` 节点（不是 `Autolink`）；只有父节点为 `Link` 的 URL 才是 `[标签](地址)` 的目标并应隐藏，其余 URL 是正文，必须保持可见并加 `.cm-live-link`。
 - 主窗口与笔记窗口启动时 `visible=false`；App 挂载后立即恢复几何并把窗口/WebView 底色设为欢迎层深色 `#0d1624` 再 `show`，`StartupSplash` 覆盖全屏，`state.ready` 后淡出（至少约 650ms）。等待首帧用 `setTimeout` 而不是 `requestAnimationFrame`（隐藏窗口里的 rAF 可能被 WebView2 暂停）。主窗口状态存 localStorage（`markfolio.window.main`），恢复前校验尺寸下限与显示器范围。浏览器测试环境不显示欢迎层，避免遮挡界面断言。
 - 窗口状态监听用的是第二个 `onCloseRequested`：监听器内必须 `event.preventDefault()`，否则 Tauri 的包装器会在这个监听里调用未授权的 `window.destroy`（即使 App 的关闭监听已 preventDefault，各监听拿到的 event 对象互不影响）。
 - Vite 的 `server.watch.ignored` 必须包含 `dist/`、`.runtime/` 与 `src-tauri/`：开发服务器监视 `dist/` 会持有待发布目录句柄，`package` 的发布阶段移动旧 `dist/release` 时会报 Access denied。
+- Rust `api_server` 的 HTTP 用例偶发 `ConnectionAborted`（本机套接字/并行执行导致），单独重跑即可通过；整包 `cargo test` 失败时先排除这两个网络用例再判断是否为代码回归。
 - Windows 资源管理器也会持有 `dist/release` / `dist/release/unpack` 目录本身（即使窗口在别的目录，标签页/预览也可能持有）。`publishPackageSet` 因此不能重命名顶层发布目录，而要**逐条目**把旧内容移入 `stage/previous`、再把新内容移入原目录；`renamePackageDirectory` 对 EPERM/EBUSY/EACCES 重试约 60 秒。排查时可用 Sysinternals `handle64 -a <path>` 找到持有者。
 - WebView2 中 `window.confirm` 可能不弹出（用户侧表现为“点了没反应”）：编辑区外链确认走 `markfolio-external-link` 事件 + App 内确认框，不要再依赖 `window.confirm`。其余组件里残留的 `window.confirm` 同样应逐步迁移到应用内确认。
 - 语法高亮会给链接内部的 URL span 单独设置颜色；只给 `.cm-live-link` 父节点设置 `color` 时链接仍显示高亮色。需要 `.cm-editor .cm-live-link *` 这类更高优先级规则统一为强调色。

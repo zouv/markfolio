@@ -62,6 +62,8 @@ export function createRenderer(math = false, options: { rawHtml?: boolean; exten
   md.core.ruler.push("markfolio-attributes", (state) => {
     const ids = new Map<string, number>();
     state.tokens.forEach((token, index) => {
+      // 记录块级元素的源行号，供编辑区与预览区滚动联动按源码位置对齐。
+      if (token.map) token.attrSet("data-line", String(token.map[0]));
       if (token.type === "heading_open") {
         const inline = state.tokens[index + 1];
         const title = (inline.children ?? [])

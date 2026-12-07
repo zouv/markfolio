@@ -532,12 +532,13 @@ export default function App() {
         }
       });
       if (!command) return;
-      // 编辑/格式化命令只作用于聚焦的编辑器；否则在快速搜索、文档列表或设置输入框里
-      // 按 Ctrl+A 会误选整篇文档。
+      // 编辑/格式化命令只作用于聚焦的编辑内容；否则在快速搜索、文档列表、设置输入框
+      // 或编辑器自带的查找面板里按 Ctrl+A 会误选整篇文档（.cm-editor 也包含面板，
+      // 必须精确到可编辑的 .cm-content）。
       const keyTarget = event.target instanceof HTMLElement ? event.target : null;
       if (
         (command.id.startsWith("edit.") || command.id.startsWith("format.")) &&
-        !keyTarget?.closest(".cm-editor")
+        !keyTarget?.closest(".cm-content")
       )
         return;
       if (
