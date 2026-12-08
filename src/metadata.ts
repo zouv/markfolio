@@ -7,8 +7,15 @@ export type NoteMetadata = {
 };
 export function splitFrontMatter(text: string) {
   const match = /^(---\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)(?:\r?\n|$))/.exec(text);
-  return match ? { header: match[0], yaml: match[2], body: text.slice(match[0].length) }
-    : { header: "", yaml: "", body: text };
+  if (!match) return { header: "", yaml: "", body: text };
+  // 只有合法的 YAML 映射才算 front matter。CommonMark 文档常以 --- 分隔线开头，
+  // 不能把 "---\n标题\n---" 这类合法 Markdown 误当成元数据吞掉。
+  try {
+    if (!isMap(parseDocument(match[2]).contents)) return { header: "", yaml: "", body: text };
+  } catch {
+    return { header: "", yaml: "", body: text };
+  }
+  return { header: match[0], yaml: match[2], body: text.slice(match[0].length) };
 }
 export function stringList(value: unknown): string[] {
   const values = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[,\s]+/) : [];
@@ -32,6 +39,13 @@ export function readMetadata(text: string): NoteMetadata {
 export function updateMetadata(text: string, patch: Record<string, unknown>): string {
   if (!Object.keys(patch).length) return text;
   const front = splitFrontMatter(text);
+  // splitFrontMatter 只认合法 YAML 映射；这里仍要拦住“有 --- 分隔块但 YAML 语法错误”的文档，
+  // 避免属性编辑悄悄在坏 YAML 前再插一段 front matter。
+  if (!front.header) {
+    const candidate = /^(---\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)(?:\r?\n|$))/.exec(text);
+    if (candidate && parseDocument(candidate[2]).errors.length)
+      throw new Error(t("文档属性不是有效 YAML，请先在 Markdown 编辑器中修正"));
+  }
   const doc = parseDocument(front.yaml || "{}");
   if (doc.errors.length || !isMap(doc.contents)) throw new Error(t("文档属性不是有效 YAML，请先在 Markdown 编辑器中修正"));
   for (const [key, value] of Object.entries(patch)) {

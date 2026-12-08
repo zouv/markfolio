@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readMetadata, updateMetadata, metadataPatch } from "../src/metadata.ts";
+import { readMetadata, updateMetadata, metadataPatch, splitFrontMatter } from "../src/metadata.ts";
 import { mergeWindowSettings } from "../src/settings.ts";
 import { setLocale, t } from "../src/i18n.ts";
 import { defaultSettings } from "../src/types.ts";
@@ -9,7 +9,7 @@ import { validateWhiteboard } from "../src/whiteboard.ts";
 import { prepareMarkdown,createRenderer } from "../src/markdown.ts";
 import { renderFountain } from "../src/fountain.ts";
 import { imageRanges, mathRanges } from "../src/livePreview.ts";
-import { nextEditorLayout, settingsDraftPatch, noteSortFor, noteSortPatch } from "../src/settings.ts";
+import { nextEditorLayout, settingsDraftPatch, noteSortFor, noteSortPatch, workspaceMode, workspaceModePatch } from "../src/settings.ts";
 import { editTable } from "../src/tableEditing.ts";
 import { visibleNotes } from "../src/components/NoteManagement.tsx";
 import { documentStatistics } from "../src/noteTools.ts";
@@ -72,6 +72,14 @@ test("todo filtering and sort direction keep pinned and unfinished notes at the 
   assert.equal(nextEditorLayout("preview","editor-preview"),"editor");
   const stats=documentStatistics("---\ntitle: test\n---\n中文 Hello\n");assert.equal(stats.characters,9);assert.equal(stats.bytes,new TextEncoder().encode("---\ntitle: test\n---\n中文 Hello\n").length);
 });
+test("workspace editor layout falls back to the global default and saves per workspace",()=>{
+  const settings={...defaultSettings,mode:"split",workspaceModes:{notes:"preview",work:"editor"}};
+  assert.equal(workspaceMode(settings,"notes"),"preview");
+  assert.equal(workspaceMode(settings,"other"),"split");
+  assert.equal(workspaceMode(settings,""),"split");
+  assert.deepEqual(workspaceModePatch(settings,"notes","editor"),{workspaceModes:{notes:"editor",work:"editor"}});
+  assert.deepEqual(workspaceModePatch(settings,"","preview"),{mode:"preview"});
+});
 test("disabled Markdown extensions retain literal text and Fountain renders script structure",()=>{
   const source="==marked== ~sub~ ^sup^ ++insert++\n";
   const enabled=createRenderer().render(source),disabled=createRenderer(false,{extensions:{mark:false,sub:false,sup:false,ins:false}}).render(source);
@@ -104,4 +112,80 @@ test("folder sort choices stay separate by directory and workspace, including co
   const merged={...next,...settingsDraftPatch(next,base,draft)};
   assert.equal(noteSortFor(merged,"a","docs").sort,"modified");assert.equal(noteSortFor(merged,"c","notes").sort,"manual");
   const global=noteSortPatch({...merged,perFolderSort:false},"a","docs","folder",{reverseSort:true});assert.deepEqual(global,{reverseSort:true});
+});
+
+test("CommonMark 标准结构渲染完整，front matter 只识别合法 YAML 映射", () => {
+  assert.equal(splitFrontMatter("---\n普通文字\n---\n").header, "");
+  assert.equal(splitFrontMatter("---\n- a\n- b\n---\n").header, "");
+  assert.match(splitFrontMatter("---\ntitle: x\n---\n# 正文\n").header, /title: x/);
+
+  const source = `标题
+===
+
+副标题
+---
+
+---
+
+> 引用
+>
+> > 嵌套
+
+    indented code
+
+3. 第三项
+4. 第四项
+
+- [ ] 待办
+- [x] 完成
+
+| A | B |
+| :- | -: |
+| 1 | 2 |
+
+~~删除~~ **加粗** *斜体* \`code\`
+
+[链接][ref] 与 ![图片][img]
+
+[ref]: https://example.com "t"
+[img]: https://example.com/a.png
+
+<https://example.com> <user@example.com>
+
+<span class="x">HTML</span> &amp; &copy;
+
+行尾${"  "}
+换行
+
+脚注[^1]
+
+[^1]: 注释
+`;
+  const html = createRenderer(false, { rawHtml: true }).render(prepareMarkdown(source));
+  assert.match(html, /<h1[^>]*>标题<\/h1>/);
+  assert.match(html, /<h2[^>]*>副标题<\/h2>/);
+  assert.match(html, /<hr[^>]*>/);
+  assert.match(html, /<blockquote[\s\S]*嵌套[\s\S]*<\/blockquote>/);
+  assert.match(html, /<pre[^>]*><code>indented code/);
+  assert.match(html, /<ol start="3"/);
+  assert.match(html, /task-list-item/);
+  assert.match(html, /checked=""/);
+  assert.match(html, /<table[\s\S]*text-align:left[\s\S]*text-align:right/);
+  assert.match(html, /<s>删除<\/s>[\s\S]*<strong>加粗<\/strong>[\s\S]*<em>斜体<\/em>[\s\S]*<code>code<\/code>/);
+  assert.match(html, /<a href="https:\/\/example.com" title="t">链接<\/a>/);
+  assert.match(html, /<img alt="图片"[^>]*data-local-src="https:\/\/example.com\/a.png"/);
+  assert.match(html, /<a href="https:\/\/example.com">https:\/\/example.com<\/a>/);
+  assert.match(html, /<a href="mailto:user@example.com">user@example.com<\/a>/);
+  assert.match(html, /<span class="x">HTML<\/span>/);
+  assert.match(html, /&amp; ©/);
+  assert.match(html, /行尾<br>\n换行/);
+  assert.match(html, /class="footnote-ref"/);
+  assert.match(html, /class="footnotes"/);
+
+  const plain = createRenderer(false, { rawHtml: true }).render(prepareMarkdown("---\n普通文字\n---\n"));
+  assert.match(plain, /<hr[^>]*>/);
+  assert.match(plain, /<h2[^>]*>普通文字<\/h2>/);
+  const withFrontMatter = createRenderer(false, { rawHtml: true }).render(prepareMarkdown("---\ntitle: x\n---\n# 正文\n"));
+  assert.ok(!withFrontMatter.includes("title: x"));
+  assert.match(withFrontMatter, /<h1[^>]*>正文<\/h1>/);
 });

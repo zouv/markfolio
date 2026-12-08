@@ -99,3 +99,24 @@ test("界面没有横向溢出，设置窗口底部操作始终可见", async ({
   expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width);
   await page.screenshot({ path: ".runtime/ui-results/settings.png" });
 });
+
+test("编辑布局按工作目录分别保存，切换页签后恢复", async ({ page }) => {
+  const layout = page.locator(".editing-layout");
+  await expect(layout).toHaveClass(/mode-split/);
+  await page.getByRole("button", { name: "仅预览", exact: true }).click();
+  await expect(layout).toHaveClass(/mode-preview/);
+
+  await page.getByRole("tab", { name: /工作文档/ }).click();
+  await expect(layout).toHaveClass(/mode-split/);
+  await page.getByRole("button", { name: "仅编辑", exact: true }).click();
+  await expect(layout).toHaveClass(/mode-editor/);
+
+  await page.getByRole("tab", { name: /我的笔记/ }).click();
+  await expect(layout).toHaveClass(/mode-preview/);
+  const modes = await page.evaluate(async () => {
+    const { useApp } = await import("/src/store.ts");
+    return useApp.getState().settings.workspaceModes;
+  });
+  expect(modes.notes).toBe("preview");
+  expect(modes.work).toBe("editor");
+});

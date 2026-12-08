@@ -64,6 +64,7 @@ export type Settings = {
   tabMovesFocus: boolean;
   layoutCycle: "split-editor-preview" | "editor-preview" | "editor-split" | "split-preview";
   mode: "split" | "editor" | "preview";
+  workspaceModes: Record<string, "split" | "editor" | "preview">;
   wordWrap: boolean;
   lineNumbers: boolean;
   sidebarWidth: number;
@@ -135,6 +136,7 @@ export const defaultSettings: Settings = {
   tabMovesFocus: false,
   layoutCycle: "split-editor-preview",
   mode: "split",
+  workspaceModes: {},
   wordWrap: true,
   lineNumbers: true,
   sidebarWidth: 246,

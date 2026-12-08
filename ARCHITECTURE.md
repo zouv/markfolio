@@ -9,7 +9,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 任务 | 必读 | 可忽略 | 入口 |
 |---|---|---|---|
 | 主布局、标题栏、页签、文件操作 | src/App.tsx、src/components/TitleBar.tsx、FileTabs.tsx、src/commands.ts | 打包 | §2.1 |
-| 编辑、保存、会话 | src/Editor.tsx、src/components/EditorContextMenu.tsx、src/store.ts、src/types.ts | 插件安装 | §2.1、§3 |
+| 编辑、保存、会话 | src/Editor.tsx、src/components/EditorContextMenu.tsx、src/store.ts、src/settings.ts、src/types.ts | 插件安装 | §2.1、§3 |
 | 快速搜索、文件页签 | src/components/NoteManagement.tsx、FileTabs.tsx、src/store.ts | 打包 | §2.1、§3 |
 | Markdown 预览与链接 | src/Preview.tsx、src/markdown.ts | 打包 | §2.1 |
 | 查找面板、编辑与预览滚动 | src/Editor.tsx（search 配置与主题）、src/scrollSync.ts、src/markdown.ts（data-line） | 打包 | §2.1、§3 |
@@ -32,7 +32,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | src/components/NoteMenuItems.tsx | 笔记右键菜单共享项：复制名称/相对/完整路径、资源管理器定位、移动/回收站/属性/链接/全选；文档列表与文件树复用同一份，避免菜单漂移 |
 | src/components/AboutDialog.tsx | 关于对话框：应用图标、名称、版本、说明、焦点循环与关闭路径 |
 | src/commands.ts、shortcuts.ts | 稳定核心命令 ID、快捷键规范化与冲突校验 |
-| src/fileOperations.ts、settings.ts | 批量文件操作与变更摘要、设置草稿差量合并和搜索目录 |
+| src/fileOperations.ts、settings.ts | 批量文件操作与变更摘要、设置草稿差量合并和搜索目录、工作目录编辑布局（`workspaceMode`/`workspaceModePatch`） |
 | src/components/ | 文件树、设置、冲突比较、按钮及插件面板 |
 | src/store.ts、types.ts | 工作区独立会话、热/暖激活、文档缓冲、保存队列、类型与相对路径 |
 | src/Editor.tsx、livePreview.ts | CodeMirror 6 单一编辑内核、实时预览/富文本装饰（代码块按真实源码行渲染、仅隐藏围栏标记）、主题化语法高亮（`syntaxColors`）、编辑器命令与设置重配；查找面板用 `search({top:true})` + 主题内的 `.cm-panels*` 浮动卡片样式，文案经 `EditorState.phrases` 跟随语言；Ctrl/Cmd+点击链接经 linkActions.ts 打开；右键派发 `markfolio-editor-menu` 自定义事件 |
@@ -42,7 +42,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | src/markdown.ts、Preview.tsx | Markdown 解析、标题锚点、任务切换、附件与图表渲染；块级 token 写入 `data-line` 源行号，供滚动联动定位 |
 | src/api.ts | 所有 IPC 的唯一 TypeScript 封装 |
 | src/plugins/sdk.ts、runtime.ts、isolated.ts、public/plugin-frame.* | SDK 1/2、工作区实例、默认隔离 Worker/iframe 与显式可信 ESM、生命周期 |
-| src/metadata.ts、conversion.ts | Front Matter 保留式修改、HTML 转换 |
+| src/metadata.ts、conversion.ts | Front Matter 保留式修改（仅合法 YAML 映射视为 front matter）、HTML 转换 |
 | src/components/NoteManagement、DocumentList、Media、TransferDialog | 属性/标签/跨目录快速搜索、文档列表（标题+篇数同行、自定义排序菜单、空白右键新建/打开目录）、附件/垃圾箱、导入导出 |
 | src/components/AdvancedSettings、DesktopTools、Integrations、OcrDialog、Whiteboard | 高级设置、更新/锁定、AI/API、离线 OCR、画板 |
 | src-tauri/src/library.rs | 工作区授权根、最近打开记录、文件编码、冲突检测、索引、插件安装、设置 |
@@ -52,7 +52,7 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | src-tauri/src/transfer/plugin_service.rs | 格式转换、插件安装/仓库与文件权限校验 |
 | src-tauri/src/desktop/native_menu/external/ai/api_server.rs | 托盘/窗口/更新、菜单、外部编辑、凭据与 AI、本地认证服务 |
 | tests/、src-tauri/tests/ | 契约、保存队列、插件清理、真实文件测试 |
-| src/styles.css、print.css | 主题、布局、打印 |
+| src/styles.css、print.css | 主题、布局、打印；Markdown 预览的 `--md-*` / `--atom-*` 颜色变量分浅/暗两套（取自 Things 2.1.20，MIT），`.markdown-preview` 与 `.cm-live-*` 共用 |
 | docs/icons/、public/markfolio-icon.png、src-tauri/icons/ | 图标矢量源、生成脚本、应用内图标与各平台生成图标 |
 | manager.sh、scripts/、*.bat | 模板运行、检查、事务打包入口 |
 | docs/、根文档、.claude/ | 使用说明、AI 协作规则、计划与接力状态 |
@@ -81,7 +81,8 @@ React 在 Tauri 的本地 WebView 内运行；Rust 管理用户选定的目录�
 | 启动与窗口状态 | 主窗口 config `visible=false` → App 挂载后立即恢复几何、把窗口/WebView 底色设为欢迎层深色并 `show` → 主界面 `state.ready` 后欢迎层淡出；`trackWindowState` 监听 Resized/Moved/CloseRequested 写 localStorage |
 | 文本编辑与撤销 | Editor、editorActions；状态缓存键为工作区 ID + 相对路径；capture/insertCaptured 保存并映射原选区，失败返回 false |
 | 富文本、表格、独立排序 | livePreview 的语法树装饰（活动行源码 / 富文本隐藏标记、工具栏切换样式）、tableEditing::editTable；settings::noteSortFor/noteSortPatch |
-| Markdown 渲染 | createRenderer、prepareMarkdown、createTOC、toggleTask；Preview |
+| Markdown 渲染 | createRenderer、prepareMarkdown、createTOC、toggleTask；Preview；front matter 仅在合法 YAML 映射时剥离，预览配色在 styles.css 的 `--md-*` 变量与 `.markdown-preview` 规则，实时预览的 `.cm-live-code/quote/table` 复用同一组变量 |
+| 编辑布局（按工作目录） | settings::workspaceMode/workspaceModePatch；App 计算当前 `viewMode` 并渲染 `.mode-*`；Editor/Preview 用同一 helper；SettingsContent 的布局项与重置作用于当前目录；`settings.workspaceModes` 持久化，旧 `settings.mode` 作为默认值 |
 | 选项、插件配置 | SettingsDialog::apply、settingsDraftPatch/settingsCatalog；store::applySettings；即时布局操作用 updateSettings |
 | 冲突处理 | ConflictDialog::keepMine、store.reload；保存仍验证磁盘版本 |
 
@@ -109,7 +110,10 @@ contextFor 绑定实例工作区；synchronizePlugins 对照启用状态，创�
 - 启动显示与窗口状态：主窗口与笔记窗口 `visible=false` → App 挂载后立即恢复主窗口几何、把窗口/WebView 底色设为欢迎层深色并 `show`，同时渲染 `StartupSplash`；`state.ready` 后欢迎层至少展示约 650ms 再淡出，窗口底色随后切回主题色。窗口状态存 localStorage，尺寸用逻辑像素、位置用物理像素，离屏位置不恢复。
 - 工作目录/文件页签：工作目录页签绑定 state.order/active，拖动经 moveWorkspace 重排；只有活动工作区按热态运行（目录树、文档、插件、即时刷新与索引），非活动页签保留 tree/catalog/文档并在切回时由 hydrate 统一 refresh、恢复上次文档和增量索引；文件页签来自 session.documents，点击 openDocument，关闭先保存再删除缓冲并由 editorActions.prune 清理编辑器缓存。
 - 快速搜索：Ctrl+P → QuickOpen 合并各工作目录 catalog（空索引回退文件树）→ 标题/路径/别名/标签模糊评分与高亮 → Enter 激活所属工作目录并打开笔记，#标题 跳转。
+- 编辑布局：`settings.workspaceModes[active]` → `workspaceMode()` 解析出 `viewMode` → App 渲染 `.mode-*`、工具栏高亮与条件渲染 → 用户点击工具栏/`view.cycle`/`view.reset`/设置对话框时用 `workspaceModePatch()` 只写当前工作目录；未设置时回退 `settings.mode`。
+- Markdown 渲染：`splitFrontMatter` 先判断 `---` 之间是否为合法 YAML 映射 → 只有映射才剥离为元数据，否则交回 CommonMark（分隔线/Setext 标题正常渲染）→ markdown-it 解析 → DOMPurify 净化（保留安全链接协议、按 alt 语义保留图片替代文本）→ Preview 渲染附件/图表/插件块。
 - 查找与滚动联动：`search({top:true})` 让查找面板固定在顶部 → theme 用 `.cm-panels.cm-panels-top` 绝对定位成左上角浮动卡片，close 固定右上角，输入与按钮分两行 → 预览侧块级 token 带 `data-line`，scrollSync 把编辑区可见行与预览块锚点互相插值；程序化滚动带来的回传事件由方向标记忽略。
+- Markdown 预览配色：取自 Things 2.1.20（@colineckert，MIT；见 `licenses/overrides/MIT-things-theme.txt`）→ `styles.css` 的 `--md-*`/`--atom-*` 变量分浅/暗两套 → h1/h2 正文色、h2 2px 下划线，h3 蓝 / h4 黄（大写）/ h5 红，粗体斜体粉色、引用青绿斜体、黄色高亮、Atom One 代码高亮 → 实时预览的 heading/strong/em/code/quote/table 复用同一组变量；浅色链接与引用文字为满足对比度在原色基础上加深。
 - 检索：扫描或文件事件 → 按 mtime 纳秒与大小跳过未变文件 → SQLite 事务更新 catalog → 字段/排除/OR/短语/通配/日期筛选和评分。索引可删除重建；不缓存加密正文。
 - 插件：安装清单/入口/样式 → 默认停用 → 各工作区启用 → 命令/设置/面板/编辑扩展注册 → 停用或关闭时清理。所有异步写入带原工作区 ID。
 - 导出：exportHtml 净化与渲染 → 内嵌本地附件/字体/图表/乐谱/剧本 → 保留选中笔记的 HTML/PDF 链接，不嵌入未选正文 → Rust 校验目标与写盘。transfer.rs 使用 htmd 转换 HTML/ENEX/OneNote。
@@ -126,7 +130,7 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - Document 含 path/text/version/encoding/lineEnding；前端统一 LF，保存时恢复原 CRLF；支持 UTF-8、UTF-8 BOM、UTF-16 LE/BE BOM。
 - WorkspaceInfo 只含 id/name/available。Snapshot 含 workspaces/settings；首次 settings 必须为空对象。
 - AppError 含 code/message；NOT_FOUND 与 IO 分开，CONFLICT 暂停自动保存，其他暂时保存错误允许手动重试。
-- Settings 的主题、编辑、布局是应用级；sessions 与 plugins 按工作区 ID 隔离；externalLinkHosts 存允许的网站主机。
+- Settings 的主题、编辑、布局是应用级；sessions 与 plugins 按工作区 ID 隔离；externalLinkHosts 存允许的网站主机。`workspaceModes` 是工作区 ID → `split/editor/preview`；未命中时回退 `settings.mode`（新目录的默认布局）。
 - Settings.folderSorts 是工作区 ID → 相对目录 → sort/reverseSort；perFolderSort 决定是否采用目录级排序，全部/待办等视图采用全局排序。配置草稿按嵌套字段差量合并。
 - Settings.shortcuts 为 commandId → 组合键字符串；缺省用默认键，空字符串取消绑定。Session.selected/selectionAnchor/mutating 是内存内的工作区选择/操作状态。update_menu 接收 id/enabled/checked?/shortcut 数组；duplicate_entry 返回新文件的相对路径。
 - `copy_entry_path` 接收 workspaceId + 相对 path，在 Rust 侧 canonical 校验后直接写系统剪贴板，只返回 null，**不把绝对路径回传网页**；`reveal_entry`、`open_local_file` 同理。移动/批量移动把目标目录传给 `fileOperations::operateFiles(...,"move",目录)`，文件名保持不变。
@@ -174,6 +178,12 @@ IPC 清单由 commands.rs、lib.rs 与 api.ts 一致定义并由 tests/contract.
 - 窗口状态监听用的是第二个 `onCloseRequested`：监听器内必须 `event.preventDefault()`，否则 Tauri 的包装器会在这个监听里调用未授权的 `window.destroy`（即使 App 的关闭监听已 preventDefault，各监听拿到的 event 对象互不影响）。
 - Vite 的 `server.watch.ignored` 必须包含 `dist/`、`.runtime/` 与 `src-tauri/`：开发服务器监视 `dist/` 会持有待发布目录句柄，`package` 的发布阶段移动旧 `dist/release` 时会报 Access denied。
 - Rust `api_server` 的 HTTP 用例偶发 `ConnectionAborted`（本机套接字/并行执行导致），单独重跑即可通过；整包 `cargo test` 失败时先排除这两个网络用例再判断是否为代码回归。
+- 编辑布局按工作目录保存在 `settings.workspaceModes`：读取一律用 `workspaceMode(settings, workspace)`，写入用 `workspaceModePatch`；不要直接读全局 `settings.mode`，否则切换工作目录会串布局。`settings.mode` 只作为未单独设置目录的默认值。
+- Markdown / 富文本实时预览的 heading、strong、monospace、quote 颜色由 `.cm-live-*` 装饰（Things `--md-*`）提供；`syntaxColors` 中对应 tag 不要再写死 `color`，否则语法高亮 span 会盖掉装饰色。代码块 token 仍由 `syntaxColors` 着色，不要一起移除。
+- `splitFrontMatter` 只在 `---` 之间是合法 YAML 映射时剥离 front matter：CommonMark 文档常以 `---` 分隔线开头，不能把 `---\n文字\n---` 当成元数据吞掉。`updateMetadata` 仍会拦住“有分隔块但 YAML 语法错误”的文档，避免在坏 YAML 前再插一段 front matter。
+- 图片加载失败时不要覆盖作者的 `alt`：保留 alt 语义，用 `.markdown-image-error` / `data-error` 表示失败；否则 CommonMark 图片替代文本会被“无法预览”之类的状态文案替换。
+- 预览净化的 URI 白名单要保留 `tel:`、`ftp:`、`irc:`、`sms:` 等标准安全协议，继续拦截 `javascript:`、`data:`、`file:`；放宽前先确认不会把可执行协议带进 WebView。
+- Markdown 预览新增颜色时把值同时加到 `:root` 与 `:root[data-theme="dark"]` 的 `--md-*` / `--atom-*` 变量，不要直接写死浅色值；配色来源为 Things 2.1.20（MIT，`licenses/overrides/MIT-things-theme.txt`），浅色链接与引用文字为满足 ≥4.5 对比度做了加深，不要无故改回主题原值。测试 `tests/ui/editor.spec.ts` 会检查链接、行内代码、引用、表头对比度以及 Things 的 h2 下划线、h3 颜色、h4 大写和黄色高亮；实时预览的 `.cm-live-*` 只在确有对应装饰类时同步，不要为预览区专属语法强行造编辑器装饰。
 - Windows 资源管理器也会持有 `dist/release` / `dist/release/unpack` 目录本身（即使窗口在别的目录，标签页/预览也可能持有）。`publishPackageSet` 因此不能重命名顶层发布目录，而要**逐条目**把旧内容移入 `stage/previous`、再把新内容移入原目录；`renamePackageDirectory` 对 EPERM/EBUSY/EACCES 重试约 60 秒。排查时可用 Sysinternals `handle64 -a <path>` 找到持有者。
 - WebView2 中 `window.confirm` 可能不弹出（用户侧表现为“点了没反应”）：编辑区外链确认走 `markfolio-external-link` 事件 + App 内确认框，不要再依赖 `window.confirm`。其余组件里残留的 `window.confirm` 同样应逐步迁移到应用内确认。
 - 语法高亮会给链接内部的 URL span 单独设置颜色；只给 `.cm-live-link` 父节点设置 `color` 时链接仍显示高亮色。需要 `.cm-editor .cm-live-link *` 这类更高优先级规则统一为强调色。

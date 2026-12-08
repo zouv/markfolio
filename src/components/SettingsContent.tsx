@@ -7,6 +7,7 @@ import { coreCommands } from "../commands";
 import AdvancedSettings from "./AdvancedSettings";
 import PluginManager from "./PluginManager";
 import { effectiveShortcut, shortcutFromEvent } from "../shortcuts";
+import { workspaceMode } from "../settings";
 import {
   useRegistry,
   definitions,
@@ -24,6 +25,7 @@ export default function SettingsContent({
 }) {
   const state = useApp();
   const registry = useRegistry();
+  const layoutMode = workspaceMode(settings, state.active);
   const toggle = (key: keyof Settings, label: string, description: string) => (
     <label className="setting-row" data-setting={key}>
       <div>
@@ -163,7 +165,9 @@ export default function SettingsContent({
                 listWidth: 276,
                 showSidebar: true,
                 showList: true,
-                mode: "split",
+                ...(state.active
+                  ? { workspaceModes: { ...settings.workspaceModes, [state.active]: "split" } }
+                  : { mode: "split" }),
               })
             }
           >
@@ -187,11 +191,24 @@ export default function SettingsContent({
             t("长行按编辑器宽度显示，不修改原始文件。"),
           )}
           {toggle("lineNumbers", t("显示行号"), t("在编辑区域显示行号。"))}
-          {select("mode", t("编辑布局"), [
-            ["split", t("编辑与预览")],
-            ["editor", t("仅编辑")],
-            ["preview", t("仅预览")],
-          ])}
+          <label className="setting-row" data-setting="mode">
+            <strong>{state.active ? t("当前工作目录布局") : t("编辑布局")}</strong>
+            <select
+              value={layoutMode}
+              onChange={(event) => {
+                const mode = event.target.value as Settings["mode"];
+                update(
+                  state.active
+                    ? { workspaceModes: { ...settings.workspaceModes, [state.active]: mode } }
+                    : { mode },
+                );
+              }}
+            >
+              <option value="split">{t("编辑与预览")}</option>
+              <option value="editor">{t("仅编辑")}</option>
+              <option value="preview">{t("仅预览")}</option>
+            </select>
+          </label>
         </>
       )}
       {tab === "markdown" && (

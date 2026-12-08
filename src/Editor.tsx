@@ -31,6 +31,7 @@ import { livePreview } from "./livePreview";
 import { openMarkdownLink } from "./linkActions";
 import { editTable,type TableAction } from "./tableEditing";
 import { attachScrollSync } from "./scrollSync";
+import { workspaceMode } from "./settings";
 
 const states = new Map<string, EditorState>();
 export const codeMirror = { state: codeMirrorState, view: codeMirrorView };
@@ -67,12 +68,14 @@ const syntaxColors = HighlightStyle.define([
   { tag: [tags.url, tags.link], color: "var(--syntax-url)" },
   { tag: tags.invalid, color: "var(--syntax-invalid)" },
   { tag: [tags.meta, tags.processingInstruction, tags.contentSeparator, tags.punctuation, tags.bracket], color: "var(--marker)" },
-  { tag: tags.heading, color: "var(--text)", fontWeight: "600", textDecoration: "none" },
-  { tag: tags.strong, color: "var(--text)", fontWeight: "700" },
+  // 这些标记的正文颜色交给 .cm-live-* 装饰（Things 主题的 h3/h4/h5、粗斜体、行内代码与引用），
+  // 不在语法高亮里写死 text/muted，否则会把装饰颜色盖掉。
+  { tag: tags.heading, fontWeight: "600", textDecoration: "none" },
+  { tag: tags.strong, fontWeight: "700" },
   { tag: tags.emphasis, fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through" },
-  { tag: tags.monospace, color: "var(--text)" },
-  { tag: tags.quote, color: "var(--muted)" },
+  { tag: tags.monospace },
+  { tag: tags.quote },
 ]);
 function theme(settings: Settings): Extension {
   return [
@@ -736,7 +739,7 @@ export const editorActions = {
   },
   format(workspace: string, name: string) {
     const session = useApp.getState().sessions[workspace];
-    if (!session?.file || session.mutating || useApp.getState().settings.mode === "preview") return;
+    if (!session?.file || session.mutating || workspaceMode(useApp.getState().settings, workspace) === "preview") return;
     const state = currentState(workspace, session.file);
     if (!state || state.readOnly) return;
     const result = formatChange(state, name);
@@ -898,6 +901,7 @@ export default function Editor({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView>();
+  const viewMode = workspaceMode(settings, workspace);
   useEffect(() => {
     if (!container.current) return;
     const id = key(workspace, buffer.path);
@@ -942,9 +946,9 @@ export default function Editor({
     const preview = container.current
       ?.closest(".editing-panes")
       ?.querySelector<HTMLElement>(".preview-pane .markdown-preview");
-    if (settings.mode !== "split" || !view || !preview) return;
+    if (viewMode !== "split" || !view || !preview) return;
     return attachScrollSync(view, preview);
-  }, [settings.mode, workspace, buffer.path]);
+  }, [viewMode, workspace, buffer.path]);
   return (
     <div className="editor-host" ref={container} aria-label={t("Markdown 编辑器")} />
   );

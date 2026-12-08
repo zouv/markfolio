@@ -9,6 +9,7 @@ import "katex/dist/katex.min.css";
 import "highlight.js/styles/github.css";
 import "./fountain.css";
 import { processPluginBlocks } from "./plugins/runtime";
+import { workspaceMode } from "./settings";
 
 export default function Preview({
   workspace,
@@ -29,6 +30,7 @@ export default function Preview({
   const [remoteAllowed,setRemoteAllowed] = useState(false);
   useEffect(()=>setRemoteAllowed(false),[workspace,path]);
   const settings = useApp(state => state.settings);
+  const viewMode = workspaceMode(settings, workspace);
   async function allowLink() {
     if (!external) return;
     try {
@@ -50,7 +52,7 @@ export default function Preview({
   }, [math, settings.rawHtml,settings.markdownExtensions]);
   const html = useMemo(() => {
     const content = prepareMarkdown(text);
-    const sanitized = DOMPurify.sanitize(renderer.render(content), { FORBID_TAGS: ["style", "iframe", "object", "embed", "form"], ADD_URI_SAFE_ATTR: ["data-local-src"], ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|markfolio-wiki):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i });
+    const sanitized = DOMPurify.sanitize(renderer.render(content), { FORBID_TAGS: ["style", "iframe", "object", "embed", "form"], ADD_URI_SAFE_ATTR: ["data-local-src"], ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|callto|sms|cid|xmpp|ftp|ftps|irc|ircs|geo|magnet|news|nntp|ssh|git|markfolio-wiki):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i });
     const template = document.createElement("template"); template.innerHTML = sanitized;
     for(const image of template.content.querySelectorAll("img")) { if(image.hasAttribute("src")) image.dataset.localSrc = image.getAttribute("src") ?? ""; image.removeAttribute("src"); image.removeAttribute("srcset"); }
     return template.innerHTML;
@@ -60,25 +62,36 @@ export default function Preview({
     if (!element) return;
     let cancelled = false;
     const dispose: (() => void)[] = [];
+    // 图片加载失败时保留作者写的 alt 文本（CommonMark 语义），只加错误标记供样式提示。
+    const failed = (image: HTMLImageElement, message: string) => {
+      if (cancelled) return;
+      image.classList.add("markdown-image-error");
+      image.dataset.error = message;
+    };
+    const loaded = (image: HTMLImageElement, url: string) => {
+      if (cancelled) return;
+      image.classList.remove("markdown-image-error");
+      delete image.dataset.error;
+      image.src = url;
+    };
     for (const image of element.querySelectorAll("img")) {
       const original = image.getAttribute("data-local-src") ?? "";
       const resolved = resolveLink(path, original);
       if (original.startsWith("markfolio-wiki:")) {
-        void import("./api").then(api => api.resolveNoteLink(workspace,path,decodeURIComponent(original.slice(15)),true)).then(link => readAsset(workspace,link.path)).then(url => { if(!cancelled)image.src=url; }).catch(()=>{image.alt=t("附件不存在");});
+        void import("./api").then(api => api.resolveNoteLink(workspace,path,decodeURIComponent(original.slice(15)),true)).then(link => readAsset(workspace,link.path)).then(url => loaded(image, url)).catch(() => failed(image, t("附件不存在")));
       } else if (resolved)
         void readAsset(workspace, resolved)
-          .then((url) => {
-            if (!cancelled) image.src = url;
-          })
-          .catch(() => {
-            image.alt = t("无法预览：{0}", original);
-          });
+          .then((url) => loaded(image, url))
+          .catch(() => failed(image, t("无法预览：{0}", original)));
       else if(remoteAllowed && original.startsWith("https://")) {
-        void loadRemoteImage(original).then(url=>{if(!cancelled)image.src=url;}).catch(e=>{if(!cancelled)image.alt=displayError(e);});
+        void loadRemoteImage(original).then(url=>loaded(image, url)).catch(e=>failed(image, displayError(e)));
       } else
-        image.alt = /^https?:/.test(original)
-          ? t("远程图片未加载")
-          : t("无法解析图片路径");
+        failed(
+          image,
+          /^https?:/.test(original)
+            ? t("远程图片未加载")
+            : t("无法解析图片路径"),
+        );
     }
     if (diagrams)
       for (const code of element.querySelectorAll<HTMLElement>(
@@ -127,7 +140,7 @@ export default function Preview({
       <div
         className="markdown-preview"
         tabIndex={0}
-        style={{ fontSize: settings.previewFontSize, fontFamily: settings.previewFontFamily, maxWidth: settings.mode === "preview" ? undefined : settings.previewWidth || undefined }}
+        style={{ fontSize: settings.previewFontSize, fontFamily: settings.previewFontFamily, maxWidth: viewMode === "preview" ? undefined : settings.previewWidth || undefined }}
         ref={container}
         onClick={(event) => {
           const task = (event.target as HTMLElement).closest<HTMLInputElement>(

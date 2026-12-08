@@ -28,6 +28,7 @@ const editableKeys = [
   "showSidebar",
   "showList",
   "mode",
+  "workspaceModes",
   "wordWrap",
   "lineNumbers",
   "sidebarWidth",
@@ -163,6 +164,13 @@ export const settingsCatalog = [
 export function nextEditorLayout(mode: Settings["mode"], sequence: Settings["layoutCycle"]): Settings["mode"] {
   const layouts = sequence.split("-") as Settings["mode"][];
   return layouts[(layouts.indexOf(mode) + 1) % layouts.length];
+}
+/** 工作目录未单独设置编辑布局时回退到全局默认值。 */
+export function workspaceMode(settings: Settings, workspace: string): Settings["mode"] {
+  return workspace ? settings.workspaceModes[workspace] ?? settings.mode : settings.mode;
+}
+export function workspaceModePatch(settings: Settings, workspace: string, mode: Settings["mode"]): Partial<Settings> {
+  return workspace ? { workspaceModes: { ...settings.workspaceModes, [workspace]: mode } } : { mode };
 }
 export function noteSortFor(settings:Settings,workspace:string,folder:string,view="folder") {
   return settings.perFolderSort&&view==="folder"?settings.folderSorts[workspace]?.[folder]??{sort:settings.sort,reverseSort:settings.reverseSort}:{sort:settings.sort,reverseSort:settings.reverseSort};

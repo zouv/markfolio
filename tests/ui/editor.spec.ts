@@ -531,3 +531,107 @@ test("编辑与预览并排时，滚动编辑区会按源码行对齐预览区",
   expect(result.previewLine).toBeGreaterThanOrEqual(0);
   expect(Math.abs(result.editorLine - result.previewLine)).toBeLessThanOrEqual(2);
 });
+
+test("Markdown 预览使用 Things 配色且文本对比度可读", async ({ page }) => {
+  const original = "# 一级标题\n\n普通 [链接](https://example.com) 与 `code`、==高亮==。\n\n## 二级标题\n\n### 三级标题\n\n#### 四级标题\n\n> 引用文字\n\n| 名称 | 数量 |\n| --- | ---: |\n| Alpha | 12 |\n| Beta | 3 |\n";
+  for (const theme of ["light", "dark"] as const) {
+    await setEditor(page, original, "markdown", "preview", theme);
+    const styles = await page.evaluate(() => {
+      const background = (element: Element) => {
+        const layers: { rgb: number[]; alpha: number }[] = [];
+        for (let node = element; node; node = node.parentElement!) {
+          const match = getComputedStyle(node).backgroundColor.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/);
+          if (!match) continue;
+          const alpha = match[4] === undefined ? 1 : Number(match[4]);
+          if (alpha <= 0) continue;
+          layers.push({ rgb: match.slice(1, 4).map(Number), alpha });
+          if (alpha >= 1) break;
+        }
+        const result = layers.length ? [...layers[layers.length - 1].rgb] : [255, 255, 255];
+        for (let index = layers.length - 2; index >= 0; index--) {
+          const { rgb, alpha } = layers[index];
+          for (let channel = 0; channel < 3; channel++)
+            result[channel] = Math.round(rgb[channel] * alpha + result[channel] * (1 - alpha));
+        }
+        return `rgb(${result.join(", ")})`;
+      };
+      const read = (selector: string) => {
+        const element = document.querySelector(selector)!;
+        const style = getComputedStyle(element);
+        return { color: style.color, background: background(element), style };
+      };
+      const heading = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+      return {
+        link: read(".markdown-preview a"),
+        code: read(".markdown-preview code"),
+        quote: read(".markdown-preview blockquote"),
+        head: read(".markdown-preview th"),
+        h2Border: heading(".markdown-preview h2").borderBottomWidth,
+        h3Color: heading(".markdown-preview h3").color,
+        h4Transform: heading(".markdown-preview h4").textTransform,
+        markBackground: heading(".markdown-preview mark").backgroundColor,
+        codeFont: heading(".markdown-preview code").fontFamily,
+      };
+    });
+    expect(contrast(styles.link.color, styles.link.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(styles.code.color, styles.code.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(styles.quote.color, styles.quote.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(styles.head.color, styles.head.background)).toBeGreaterThanOrEqual(4.5);
+    expect(styles.link.style.textDecorationLine).toContain("underline");
+    expect(styles.h2Border).toBe("2px");
+    expect(styles.h3Color).toBe("rgb(46, 128, 242)");
+    expect(styles.h4Transform).toBe("uppercase");
+    expect(styles.markBackground).toContain("255, 208, 0");
+    expect(styles.codeFont).toContain("JetBrains Mono");
+  }
+});
+
+test("CommonMark：普通分隔线不被当作 front matter，图片保留 alt，标准链接协议保留 href", async ({ page }) => {
+  const original = `---
+普通文字
+---
+
+![作者写的替代文本](./missing.png)
+
+[tel](tel:+123456) [ftp](ftp://example.com/a) [irc](irc://example.com) [bad](javascript:alert(1))
+`;
+  await setEditor(page, original, "markdown", "preview");
+  await expect(page.locator(".markdown-preview h2")).toHaveText("普通文字");
+  const image = page.locator(".markdown-preview img");
+  await expect(image).toHaveAttribute("alt", "作者写的替代文本");
+  await expect(image).toHaveClass(/markdown-image-error/);
+  const links = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLAnchorElement>(".markdown-preview a")]
+      .map((link) => [link.textContent, link.getAttribute("href")]),
+  );
+  expect(links).toContainEqual(["tel", "tel:+123456"]);
+  expect(links).toContainEqual(["ftp", "ftp://example.com/a"]);
+  expect(links).toContainEqual(["irc", "irc://example.com"]);
+  expect(links.some(([, href]) => href?.startsWith("javascript:"))).toBe(false);
+});
+
+test("Markdown / 富文本切换按钮显示当前编辑器类型", async ({ page }) => {
+  await setEditor(page, "# 标题\n\n正文。\n", "markdown", "editor");
+  const toggle = page.getByTitle("Markdown / 富文本切换");
+  await expect(toggle).toHaveText("Markdown");
+  await toggle.click();
+  await expect(toggle).toHaveText("富文本");
+  await toggle.click();
+  await expect(toggle).toHaveText("Markdown");
+});
+
+test("仅编辑的 Markdown 模式应用 Things 强调色", async ({ page }) => {
+  await setEditor(page, "### 标题\n\n**加粗** *斜体* `code`\n\n> 引用\n", "markdown", "editor");
+  const colors = await page.evaluate(() => ({
+    h3: getComputedStyle(document.querySelector(".cm-live-h3")!).color,
+    strong: getComputedStyle(document.querySelector(".cm-live-strong")!).color,
+    em: getComputedStyle(document.querySelector(".cm-live-em")!).color,
+    code: getComputedStyle(document.querySelector(".cm-live-code")!).color,
+    quote: getComputedStyle(document.querySelector(".cm-live-quote")!).color,
+  }));
+  expect(colors.h3).toBe("rgb(46, 128, 242)");
+  expect(colors.strong).toBe("rgb(255, 130, 178)");
+  expect(colors.em).toBe("rgb(255, 130, 178)");
+  expect(colors.code).toBe("rgb(166, 37, 164)");
+  expect(colors.quote).toBe("rgb(21, 122, 128)");
+});

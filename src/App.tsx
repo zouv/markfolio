@@ -68,7 +68,7 @@ import {
   useRegistry,
 } from "./plugins/runtime";
 import { coreCommands } from "./commands";
-import { nextEditorLayout,noteSortFor,noteSortPatch } from "./settings";
+import { nextEditorLayout,noteSortFor,noteSortPatch,workspaceMode,workspaceModePatch } from "./settings";
 import { htmlToMarkdown } from "./conversion";
 import { createTOC } from "./markdown";
 import { updateMetadata } from "./metadata";
@@ -653,11 +653,11 @@ export default function App() {
       case "view.folderSortName":current.updateSettings({folderSort:"name"});break;
       case "view.folderSortModified":current.updateSettings({folderSort:"modified"});break;
       case "view.folderSortReverse":current.updateSettings({folderSortReverse:!current.settings.folderSortReverse});break;
-      case "focus.toolbar":if(current.settings.mode==="preview")current.updateSettings({mode:"split"});requestAnimationFrame(()=>document.querySelector<HTMLElement>(".format-tools button")?.focus());break;
+      case "focus.toolbar":if(workspaceMode(current.settings,ws)==="preview")current.updateSettings(workspaceModePatch(current.settings,ws,"split"));requestAnimationFrame(()=>document.querySelector<HTMLElement>(".format-tools button")?.focus());break;
       case "file.statistics":if(active?.file)showDialog({type:"statistics",workspace:ws,path:active.file});break;
       case "file.reveal":if(active?.file)await api.revealEntry(ws,active.file);break;
       case "app.closeWindow":if(api.isTauriRuntime())await getCurrentWindow().close();break;
-      case "focus.preview":if(current.settings.mode==="editor")current.updateSettings({mode:"split"});requestAnimationFrame(()=>document.querySelector<HTMLElement>(".preview-pane .markdown-preview")?.focus());break;
+      case "focus.preview":if(workspaceMode(current.settings,ws)==="editor")current.updateSettings(workspaceModePatch(current.settings,ws,"split"));requestAnimationFrame(()=>document.querySelector<HTMLElement>(".preview-pane .markdown-preview")?.focus());break;
       case "focus.title":requestAnimationFrame(()=>document.querySelector<HTMLElement>(".document-title h1")?.focus());break;
       case "focus.tabs":requestAnimationFrame(()=>document.querySelector<HTMLElement>(".workspace-tab")?.focus());break;
       case "file.copyLink":
@@ -705,8 +705,8 @@ export default function App() {
         );
         break;
       case "focus.editor":
-        if (current.settings.mode === "preview")
-          current.updateSettings({ mode: "editor" });
+        if (workspaceMode(current.settings, ws) === "preview")
+          current.updateSettings(workspaceModePatch(current.settings, ws, "editor"));
         requestAnimationFrame(() => editorActions.focus(ws));
         break;
       case "file.properties":
@@ -763,15 +763,19 @@ export default function App() {
         current.updateSettings({ showList: !current.settings.showList });
         break;
       case "view.cycle":
-        current.updateSettings({
-          mode: nextEditorLayout(current.settings.mode,current.settings.layoutCycle),
-        });
+        current.updateSettings(
+          workspaceModePatch(
+            current.settings,
+            ws,
+            nextEditorLayout(workspaceMode(current.settings, ws), current.settings.layoutCycle),
+          ),
+        );
         break;
       case "view.reset":
         current.updateSettings({
+          ...workspaceModePatch(current.settings, ws, "split"),
           showSidebar: true,
           showList: true,
-          mode: "split",
           sidebarWidth: 246,
           listWidth: 276,
           layoutOrder:"tree-list-editor",
@@ -898,6 +902,7 @@ export default function App() {
       command.name.toLowerCase().includes(paletteQuery.toLowerCase()),
   );
   const settings = state.settings;
+  const viewMode = workspaceMode(settings, state.active);
   const layoutParts = settings.layoutOrder.split("-");
   const treeOrder = layoutParts.indexOf("tree") * 2;
   const listOrder = layoutParts.indexOf("list") * 2;
@@ -1132,27 +1137,27 @@ export default function App() {
                     </IconButton>
                   </div>
                   <div className="view-modes">
-                    {settings.mode !== "preview" && (
-                      <button title={t("Markdown / 富文本切换")} onClick={()=>state.updateSettings({editorMode:settings.editorMode==="markdown"?"rich":"markdown"})}>{settings.editorMode==="markdown"?t("富文本"):"Markdown"}</button>
+                    {viewMode !== "preview" && (
+                      <button title={t("Markdown / 富文本切换")} onClick={()=>state.updateSettings({editorMode:settings.editorMode==="markdown"?"rich":"markdown"})}>{settings.editorMode==="markdown"?"Markdown":t("富文本")}</button>
                     )}
                     <IconButton
                       label={t("仅编辑")}
-                      active={settings.mode === "editor"}
-                      onClick={() => state.updateSettings({ mode: "editor" })}
+                      active={viewMode === "editor"}
+                      onClick={() => state.updateSettings(workspaceModePatch(settings, state.active, "editor"))}
                     >
                       <Code2 size={15} />
                     </IconButton>
                     <IconButton
                       label={t("编辑与预览")}
-                      active={settings.mode === "split"}
-                      onClick={() => state.updateSettings({ mode: "split" })}
+                      active={viewMode === "split"}
+                      onClick={() => state.updateSettings(workspaceModePatch(settings, state.active, "split"))}
                     >
                       <Columns2 size={15} />
                     </IconButton>
                     <IconButton
                       label={t("仅预览")}
-                      active={settings.mode === "preview"}
-                      onClick={() => state.updateSettings({ mode: "preview" })}
+                      active={viewMode === "preview"}
+                      onClick={() => state.updateSettings(workspaceModePatch(settings, state.active, "preview"))}
                     >
                       <Eye size={15} />
                     </IconButton>
@@ -1174,9 +1179,9 @@ export default function App() {
                       {t("比较与处理")}</button>
                   </div>
                 )}
-                <div className={`editing-layout mode-${settings.mode}`}>
+                <div className={`editing-layout mode-${viewMode}`}>
                   <div className="editing-panes">
-                    {settings.mode !== "preview" && (
+                    {viewMode !== "preview" && (
                       <div className="editor-pane">
                         <Editor
                           workspace={state.active}
