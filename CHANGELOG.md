@@ -2,6 +2,12 @@
 
 遵循 Keep a Changelog 与语义化版本。版本唯一来源为 src-tauri/Cargo.toml。
 
+## [未发布]
+
+### 变更
+
+- GitHub Release 只上传安装包、正式 zip 与 `SHA256SUMS.txt`；Debug 包仍生成在本地 `dist/dev` 用于排障，但不再上传，`SHA256SUMS.txt` 只列上传资产。
+
 ## [0.7.2] - 2026-12-08
 
 ### 变更

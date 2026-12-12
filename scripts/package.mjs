@@ -184,7 +184,6 @@ try {
   const artifacts = [
     { path: releaseZip, name: path.basename(releaseZip) },
     ...installers.map((file) => ({ path: file, name: path.basename(file) })),
-    { path: devZip, name: path.basename(devZip) },
   ];
   writeChecksums(path.join(releaseDir, 'SHA256SUMS.txt'), artifacts);
 

@@ -78,6 +78,7 @@
 - 依赖：前端 lock 文件（`package-lock.json` / `pnpm-lock.yaml` / `yarn.lock`）入库，脚本按 `npm` 用 ci/frozen install；Rust 依赖在 `src-tauri/Cargo.toml`，首次构建生成的 `src-tauri/Cargo.lock` 入库。仅添加已授权功能所需依赖，并记录用途；常规实现依赖无需重复确认。
 - Rust 风格：`cargo fmt` / `cargo clippy -- -D warnings` 必须通过；可能失败的命令返回 `Result<T, E>`（E 实现 `Serialize`），不要 `unwrap` 用户输入或 IO 错误。
 - 代码风格：匹配现有风格（命名、目录约定、注释语言），改动小而聚焦。
+- 发布资产：GitHub Release 只上传安装包（setup / msi）、正式 unpack zip 与 `SHA256SUMS.txt`；`dist/dev` 的 `*-unpack-debug.zip`（含调试信息）仅本地排障，不上传；`SHA256SUMS.txt` 只列上传资产。
 
 ---
 
