@@ -79,6 +79,7 @@
 - Rust 风格：`cargo fmt` / `cargo clippy -- -D warnings` 必须通过；可能失败的命令返回 `Result<T, E>`（E 实现 `Serialize`），不要 `unwrap` 用户输入或 IO 错误。
 - 代码风格：匹配现有风格（命名、目录约定、注释语言），改动小而聚焦。
 - 发布资产：GitHub Release 只上传安装包（setup / msi）、正式 unpack zip 与 `SHA256SUMS.txt`；`dist/dev` 的 `*-unpack-debug.zip`（含调试信息）仅本地排障，不上传；`SHA256SUMS.txt` 只列上传资产。
+- 包内文档白名单：release / debug 包只复制 README、面向使用者的 `docs/` 子集与产品资源；不打包 CHANGELOG / ROADMAP / 技术栈 / 需求验收等开发文档。
 
 ---
 

@@ -82,11 +82,21 @@ function copyRunnable(configuration, destination) {
 }
 
 function copyDocumentation(destination) {
-  for (const name of ['README.md', 'CHANGELOG.md', 'ROADMAP.md']) copyFile(path.join(root, name), path.join(destination, name));
-  for (const [source, target] of [['docs', 'docs'], ['browser-extension', 'browser-extension'], ['examples/plugins', 'examples/plugins'], ['public/third-party', 'third-party']]) {
+  copyFile(path.join(root, 'README.md'), path.join(destination, 'README.md'));
+  // Product resources that belong with the app.
+  for (const [source, target] of [['browser-extension', 'browser-extension'], ['examples/plugins', 'examples/plugins'], ['public/third-party', 'third-party']]) {
     const directory = path.join(root, source);
-    if (!fs.existsSync(directory)) throw new Error(`Missing distribution documentation: ${source}`);
+    if (!fs.existsSync(directory)) throw new Error(`Missing distribution resource: ${source}`);
     copyDir(directory, path.join(destination, target));
+  }
+  // Only user-facing docs referenced by README; never CHANGELOG / ROADMAP or
+  // internal design/acceptance docs.
+  for (const relative of ['docs/00-目录.md', 'docs/02-使用说明.md', 'docs/04-插件开发.md', 'docs/icons/markfolio-128.png']) {
+    const source = path.join(root, relative);
+    if (!fs.existsSync(source)) throw new Error(`Missing release document: ${relative}`);
+    const target = path.join(destination, relative);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    copyFile(source, target);
   }
 }
 

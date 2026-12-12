@@ -8,6 +8,10 @@
 
 - GitHub Release 只上传安装包、正式 zip 与 `SHA256SUMS.txt`；Debug 包仍生成在本地 `dist/dev` 用于排障，但不再上传，`SHA256SUMS.txt` 只列上传资产。
 
+### 修复
+
+- 修复 release / debug 包误带 `CHANGELOG.md`、`ROADMAP.md`、`docs/01-技术栈说明.md`、`docs/03-需求与验收.md` 与图标构建脚本；包内现在只保留 README、目录、使用说明、插件开发文档与 README 引用的图标。
+
 ## [0.7.2] - 2026-12-08
 
 ### 变更
